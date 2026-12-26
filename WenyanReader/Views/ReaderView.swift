@@ -500,6 +500,7 @@ private struct SpeechPanel: View {
     @Environment(\.dismiss) var dismiss
     @State private var note = ""
     @State private var preloading = false
+    @State private var preloadProgress = ""
 
     var body: some View {
         NavigationView {

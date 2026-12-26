@@ -115,7 +115,6 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
             MPMediaItemPropertyAlbumTitle: "文言阅 · 听书",
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rate : 0
         ]
-        if !engineName.isEmpty { info[MPMediaItemPropertyComment] = engineName }
         center.nowPlayingInfo = info
     }
 
