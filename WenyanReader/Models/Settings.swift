@@ -7,7 +7,7 @@ final class AppSettings: ObservableObject {
     static let shared = AppSettings()
     private let d = UserDefaults.standard
 
-    // 翻译引擎：free = 匿名免费通道；custom = OpenAI 兼容（用户自填 Key）
+    // 翻译引擎：corpus = 权威语料优先（默认）；free = 实验性匿名通道；custom = OpenAI 兼容（用户自填 Key）
     @Published var translationMode: String
     @Published var translationKey: String
     @Published var translationBaseURL: String
@@ -36,7 +36,9 @@ final class AppSettings: ObservableObject {
     @Published var showFrame: Bool
 
     private init() {
-        translationMode = d.string(forKey: "tr_mode") ?? "free"
+        // 旧版默认 free（匿名小模型）译文不准，升级时自动切到语料库优先
+        let saved = d.string(forKey: "tr_mode") ?? "corpus"
+        translationMode = saved == "free" ? "corpus" : saved
         translationKey = d.string(forKey: "tr_key") ?? ""
         translationBaseURL = d.string(forKey: "tr_base") ?? "https://api.openai.com/v1"
         translationModel = d.string(forKey: "tr_model") ?? "gpt-4o-mini"
@@ -50,7 +52,7 @@ final class AppSettings: ObservableObject {
         theme = d.object(forKey: "theme") as? Int ?? 0
         speechMode = d.object(forKey: "speech_mode") as? Int ?? 0
         speechRate = d.object(forKey: "speech_rate") as? Double ?? 1.0
-        edgeVoice = d.string(forKey: "edge_voice") ?? "zh-CN-XiaoxiaoNeural"
+        edgeVoice = d.string(forKey: "edge_voice") ?? EdgeVoices.defaultId
         openTTSEnabled = d.object(forKey: "open_tts_enabled") as? Bool ?? true
         openVoice = d.string(forKey: "open_voice") ?? "zf_001"
         verticalReading = d.object(forKey: "vertical_reading") as? Bool ?? false

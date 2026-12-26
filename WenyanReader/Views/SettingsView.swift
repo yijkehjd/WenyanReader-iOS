@@ -4,17 +4,24 @@ struct SettingsView: View {
     @EnvironmentObject var settings: AppSettings
     @State private var saved = false
 
-    private let edgeVoices = ["zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural", "zh-CN-YunjianNeural",
-                              "zh-CN-XiaoyiNeural", "zh-CN-liaoning-XiaobeiNeural", "zh-CN-shaanxi-XiaoniNeural"]
     private let providers = ["elevenlabs", "openai-compatible"]
 
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("翻译引擎"), footer: Text("默认本机即时出译文：内置 CC0 古译今对照库（权威句子级译例）+ 文言虚词句式规则，零网络零 Key 永不转圈；随后在线匿名通道异步精译增强，失败静默保留本机译文。填入 Key 可切换自定义大模型精译。")) {
+                Section(header: Text("翻译引擎"), footer: Text("默认「权威语料优先」：内置 CCTC（MIT）、NiuTrans Classical-Modern、BangBOOM/Classical-Chinese 的句子级古译今对照，命中即用人工整理译文，零 Key、离线、即时返回；并按书名按需扩展 96 万句平行语料。匿名小模型通道翻译不准，已默认停用（可手动开启，且加了质量门禁）。填入 Key 可切换自定义大模型精译。")) {
                     Picker("引擎", selection: $settings.translationMode) {
-                        Text("免费匿名通道").tag("free")
+                        Text("权威语料优先（推荐）").tag("corpus")
+                        Text("实验性免费匿名通道").tag("free")
                         Text("自定义 OpenAI 兼容").tag("custom")
+                    }
+                    HStack {
+                        Text("已内置权威对照"); Spacer()
+                        Text("\(LocalTranslationEngine.shared.corpusCount) 组").foregroundColor(.secondary).font(.caption)
+                    }
+                    HStack {
+                        Text("按需扩展平行语料"); Spacer()
+                        Text("\(ParallelCorpusService.shared.catalogCount) 部 / 约 96 万句").foregroundColor(.secondary).font(.caption)
                     }
                     if settings.translationMode == "custom" {
                         SecureField("API Key", text: $settings.translationKey)
@@ -32,7 +39,7 @@ struct SettingsView: View {
                     }.disabled(!settings.openTTSEnabled)
                 }
 
-                Section(header: Text("朗读引擎"), footer: Text("优先开源中文音色，其次 Edge 神经语音 + SSML 情感/停顿/重音/语调控制，断网或失败回退 iOS 系统高质量中文语音（逐句韵律起伏与情感停顿）。填入 Key 可无缝切换 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等第一梯队情感 TTS，无需重新编译 IPA。")) {
+                Section(header: Text("朗读引擎"), footer: Text("内置 claude-awake-speak（MIT）整理的 8 种微软官方中文音色，按音色自动匹配 express-as 风格（小说旁白 / 体育解说 / 新闻播报 / 诗词朗读等），配合 SSML 情感、停顿、重音与语调控制；方言音色自动省略风格标签以免合成失败。断网或失败回退 iOS 系统增强中文语音。填入 Key 可切换 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等情感 TTS。")) {
                     Picker("引擎", selection: $settings.ttsMode) {
                         Text("Edge 神经语音（免费）").tag("edge")
                         Text("自定义情感 TTS").tag("custom")
@@ -48,7 +55,9 @@ struct SettingsView: View {
                         TextField("音色 ID / Voice", text: $settings.ttsVoice).autocapitalization(.none)
                     } else {
                         Picker("Edge 音色", selection: $settings.edgeVoice) {
-                            ForEach(edgeVoices, id: \.self) { Text($0.replacingOccurrences(of: "zh-CN-", with: "")).tag($0) }
+                            ForEach(EdgeVoices.all, id: \.id) { v in
+                                Text("\(v.name) · \(v.detail)").tag(v.id)
+                            }
                         }
                     }
                 }

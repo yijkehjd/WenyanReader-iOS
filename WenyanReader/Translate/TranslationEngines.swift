@@ -15,7 +15,7 @@ private func chatContent(_ data: Data?) -> String? {
 }
 
 private func chatBody(_ model: String, _ system: String, _ user: String) -> [String: Any] {
-    ["model": model, "temperature": 0.3, "max_tokens": 700,
+    ["model": model, "temperature": 0.2, "max_tokens": 700,
      "messages": [["role": "system", "content": system], ["role": "user", "content": user]]]
 }
 
@@ -38,10 +38,35 @@ enum TranslationEngines {
         let hint = GuwenPreprocessor.hint(for: text)
         return "上下文：\(context.isEmpty ? "（无）" : context)\n原文：\(text)\n\(hint)"
     }
+
+    /// 在线结果质量门禁：小模型常出现「照抄原文 / 加解释 / 拒答 / 文白混杂」，
+    /// 不合格一律丢弃并保留权威语料或本机译文，避免越翻越不准。
+    static func acceptable(_ result: String, source: String) -> Bool {
+        let t = clean(result)
+        let s = source.trimmed
+        guard t.count >= 2, s.count >= 2, t != s else { return false }
+        for p in ["译文：", "译文:", "翻译：", "翻译:", "以下是", "作为", "抱歉", "对不起",
+                  "我无法", "无法翻译", "注：", "解释：", "原文：", "I'm sorry", "Sorry", "AI"] {
+            if t.hasPrefix(p) { return false }
+        }
+        if t.contains("```") || t.contains("**") || t.contains("###") || t.contains("http") { return false }
+        var han = 0
+        var archaic = 0
+        for u in t.unicodeScalars {
+            let v = u.value
+            if (v >= 0x3400 && v <= 0x9FFF) || (v >= 0xF900 && v <= 0xFAFF) { han += 1 }
+            if let scalar = UnicodeScalar(v), "之乎者也矣焉哉其曰于则以而".contains(Character(scalar)) { archaic += 1 }
+        }
+        guard han >= 2, Double(han) / Double(t.count) >= 0.5 else { return false }
+        // 现代译文里文言虚词密度不应过高，否则多半是照抄或半文半白
+        guard Double(archaic) / Double(max(1, han)) < 0.14 else { return false }
+        guard t.count >= max(2, Int(Double(s.count) * 0.4)), t.count <= max(20, s.count * 5) else { return false }
+        return true
+    }
 }
 
-/// 在线免费通道：并行发起、任一成功即返回、整体 9 秒硬上限。
-/// 用于「本机译文之后的异步精译增强」，失败完全不影响阅读。
+/// 实验性免费匿名通道：并行发起、任一通过质量门禁即返回、整体 9 秒硬上限。
+/// 默认不启用；仅在设置里手动切到该模式、且本机权威语料未命中时调用。
 final class FreeTranslationEngine: TranslationEngine {
     let name = "在线匿名通道（Kilo / Pollinations）"
 
@@ -94,7 +119,9 @@ final class FreeTranslationEngine: TranslationEngine {
         }
         for c in channels {
             c.send(prompt, system) { r in
-                if let r = r, r.trimmed.nonEmpty { finish(r); return }
+                if let r = r, TranslationEngines.acceptable(r, source: text) {
+                    finish(TranslationEngines.clean(r)); return
+                }
                 lock.lock(); remaining -= 1; let last = remaining <= 0; lock.unlock()
                 if last { finish(nil) }
             }
@@ -123,46 +150,54 @@ final class CustomTranslationEngine: TranslationEngine {
     }
 }
 
-/// 兼容旧调用点的本机兜底别名（现在使用内置对照库 + 规则意译）
+/// 兼容旧调用点的本机兜底别名（现在使用内置对照库 + 扩展语料 + 规则意译）
 enum LocalFallbackTranslation {
     static func translate(_ text: String) -> String {
         LocalTranslationEngine.shared.translate(text)
     }
 }
 
-/// 翻译调度：本机译文即时返回（永不等待），在线精译异步增强并写入缓存。
+/// 翻译调度：权威语料即时返回（永不等待），在线精译仅在语料未命中时异步增强并写入缓存。
 final class TranslationService {
     static let shared = TranslationService()
     private let queue = DispatchQueue(label: "wenyan.translation", attributes: .concurrent)
     private let lock = NSLock()
     private var inflight: Set<String> = []
 
-    private var engine: TranslationEngine {
-        AppSettings.shared.translationMode == "custom" && AppSettings.shared.customTranslationReady
-            ? CustomTranslationEngine.shared : FreeTranslationEngine.shared
+    /// corpus（默认）= 只用权威语料与本机规则，绝不调用小模型，避免乱译；
+    /// free = 实验性免费通道；custom = 用户自填 Key 的高质量精译。
+    private var engine: TranslationEngine? {
+        let s = AppSettings.shared
+        if s.translationMode == "custom" && s.customTranslationReady { return CustomTranslationEngine.shared }
+        if s.translationMode == "free" { return FreeTranslationEngine.shared }
+        return nil
     }
 
-    /// completion 的 Bool 表示是否为「在线精译」结果（false = 本机译文 / 本机缓存）
+    /// completion 的 Bool 表示是否为「在线精译」结果（false = 语料/本机译文）
     func translate(paragraph: Paragraph, context: String, completion: @escaping (String, Bool) -> Void) {
         let store = LibraryStore.shared
-        if let cached = store.cachedTranslation(paragraph.id) {
+        if let cached = store.cachedTranslation(paragraph.id),
+           !cached.engine.contains("在线匿名") {   // 旧版乱译缓存不再信任
             let online = !cached.engine.hasPrefix("local")
             DispatchQueue.main.async { completion(cached.text, online) }
             return
         }
 
-        // 1) 立即给出本机译文，UI 不再出现长时间「正在翻译」
-        let local = LocalTranslationEngine.shared.translate(paragraph.text)
+        // 1) 立即给出本机译文：内置对照库 → 按需扩展平行语料 → 文言句式规则
+        let (local, matched) = LocalTranslationEngine.shared.translateWithMatch(paragraph.text)
         let localText = local.trimmed.nonEmpty ? local : paragraph.text
         DispatchQueue.main.async { completion(localText, false) }
 
-        // 2) 同段只允许一个在线请求；失败静默，保留本机译文
+        // 2) 权威语料已完整覆盖的段落不再交给模型改写，避免把准确译文改坏
+        if matched { return }
+        guard let engine = engine else { return }
+
+        // 3) 同段只允许一个在线请求；失败或质量不合格静默，保留本机译文
         lock.lock()
         if inflight.contains(paragraph.id) { lock.unlock(); return }
         inflight.insert(paragraph.id)
         lock.unlock()
 
-        let engine = self.engine
         let engineName = engine.name
         queue.async {
             let group = DispatchGroup()
@@ -171,9 +206,10 @@ final class TranslationService {
             engine.translate(text: paragraph.text, context: context) { r in result = r; group.leave() }
             _ = group.wait(timeout: .now() + 12)
             self.lock.lock(); self.inflight.remove(paragraph.id); self.lock.unlock()
-            guard let r = result, r.trimmed.nonEmpty else { return }
-            store.cacheTranslation(r, pid: paragraph.id, bookId: paragraph.bookId, engine: engineName)
-            DispatchQueue.main.async { completion(r, true) }
+            guard let r = result, TranslationEngines.acceptable(r, source: paragraph.text) else { return }
+            let text = TranslationEngines.clean(r)
+            store.cacheTranslation(text, pid: paragraph.id, bookId: paragraph.bookId, engine: engineName)
+            DispatchQueue.main.async { completion(text, true) }
         }
     }
 

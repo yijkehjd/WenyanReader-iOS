@@ -95,16 +95,19 @@ enum GuwenPreprocessor {
         let ratePct = Int((rate - 1.0) * 100)
         let baseRate = ratePct >= 0 ? "+\(ratePct)%" : "\(ratePct)%"
         let emotionRate = combine(baseRate, emotion.rateBoost)
-        let style = emotion.edgeStyle
+        // 只使用该音色确定支持的 express-as 风格；方言音色省略该标签，避免服务端拒绝合成
+        let style = EdgeVoices.style(for: voice, emotion: emotion)
         let degree = emotion == .tragic ? "1.5" : (emotion == .inspired ? "1.4" : "1.2")
         let escaped = ssmlEscape(speak)
         let sentences = splitSentences(escaped)
         var body = ""
         for (i, sentence) in sentences.enumerated() {
             let pause = emotion == .tragic ? 520 : (emotion == .gloomy ? 420 : (emotion == .inspired ? 220 : 320))
-            let emphasis = (emotion == .inspired || emotion == .tragic) && i == 0 ? "<mstts:express-as style=\"\(style)\" styledegree=\"\(degree)\"><prosody pitch=\"\(emotion.pitch)\" rate=\"\(emotionRate)\"><emphasis level=\"moderate\">\(sentence)</emphasis></prosody></mstts:express-as>" :
-                "<mstts:express-as style=\"\(style)\" styledegree=\"\(degree)\"><prosody pitch=\"\(emotion.pitch)\" rate=\"\(emotionRate)\">\(sentence)</prosody></mstts:express-as>"
-            body += emphasis + "<break time=\"\(pause)ms\"/>"
+            let core = (emotion == .inspired || emotion == .tragic) && i == 0
+                ? "<emphasis level=\"moderate\">\(sentence)</emphasis>" : sentence
+            let prosody = "<prosody pitch=\"\(emotion.pitch)\" rate=\"\(emotionRate)\">\(core)</prosody>"
+            let wrapped = style.map { "<mstts:express-as style=\"\($0)\" styledegree=\"\(degree)\">\(prosody)</mstts:express-as>" } ?? prosody
+            body += wrapped + "<break time=\"\(pause)ms\"/>"
         }
         return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xmlns:mstts='https://www.w3.org/2001/mstts' xml:lang='zh-CN'><voice name='\(voice)'>\(body)</voice></speak>"
     }

@@ -1,9 +1,11 @@
 import Foundation
 
 /// 本机翻译引擎：零网络、零 Key、零费用、即时返回，绝不出现「一直正在翻译」。
-/// 1) 内置 CC0 古译今对照库（NiuTrans Classical-Modern 双语语料节选，9548 组句子级权威译文）；
-/// 2) 未命中的句子用文言虚词 / 句式规则做通顺意译；
-/// 3) 在线大模型通道仅作为可选的异步精译增强，失败不影响阅读。
+/// 1) 内置权威古译今对照库（NiuTrans Classical-Modern CC0 + Scagin/CCTC MIT +
+///    BangBOOM/Classical-Chinese 句级节选，分 Bitext.json / BitextExtN.json 多片加载）；
+/// 2) 按需扩展平行语料（ParallelCorpusService，覆盖 96 万句）；
+/// 3) 未命中的句子用文言虚词 / 句式规则做通顺意译；
+/// 4) 在线大模型通道默认停用，仅用户显式开启时做可选异步精译，且有质量门禁。
 final class LocalTranslationEngine {
     static let shared = LocalTranslationEngine()
 
@@ -12,9 +14,12 @@ final class LocalTranslationEngine {
     fileprivate let rules: [(String, String)]
 
     private init() {
-        if let url = Bundle.main.url(forResource: "Bitext", withExtension: "json"),
-           let data = try? Data(contentsOf: url),
-           let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String]] {
+        // 主库 + 若干扩展分片（每片约 1.5MB，兼顾打包体积与加载速度）
+        let names = ["Bitext"] + (1...12).map { "BitextExt\($0)" }
+        for name in names {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "json"),
+                  let data = try? Data(contentsOf: url),
+                  let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String]] else { continue }
             for pair in arr where pair.count >= 2 {
                 let k = LocalTranslationEngine.norm(pair[0])
                 if k.count >= 2 && bitext[k] == nil { bitext[k] = pair[1] }
@@ -40,28 +45,70 @@ final class LocalTranslationEngine {
     var hasCorpus: Bool { !bitext.isEmpty }
     var corpusCount: Int { bitext.count }
 
-    /// 返回 (译文, 是否命中过权威对照)
+    /// 返回 (译文, 是否「全部句子」都命中权威对照)
+    /// 语料按「句号/分号/问号/叹号」分句，故先按同粒度整句查表，再回退细粒度切分与规则意译。
     func translateWithMatch(_ text: String) -> (String, Bool) {
-        let sentences = split(text)
+        let sentences = coarseSplit(text)
         guard !sentences.isEmpty else { return ("", false) }
         var parts: [String] = []
-        var matched = false
+        var allAuthoritative = true
         for s in sentences {
             let key = LocalTranslationEngine.norm(s)
+            // 1) 整句权威译文：按需扩展平行语料 → 内置对照库
+            if key.count >= 2, let hit = ParallelCorpusService.shared.lookup(s) {
+                parts.append(hit); continue
+            }
             if key.count >= 2, let hit = bitext[key] {
-                parts.append(hit); matched = true; continue
+                parts.append(hit); continue
             }
-            // 句内包含已收录句子时也直接采用权威译文
-            if key.count >= 8, let (k, v) = bitext.first(where: { key.contains($0.key) && $0.key.count >= 8 }) {
-                _ = k; parts.append(v); matched = true; continue
+            // 2) 句内包含已收录的整句时直接采用权威译文
+            if let hit = contained(key) { parts.append(hit); continue }
+            // 3) 细粒度逐句 + 文言规则意译（本句非全权威覆盖）
+            allAuthoritative = false
+            var sub: [String] = []
+            for t in split(s) {
+                let k = LocalTranslationEngine.norm(t)
+                if k.count >= 2, let hit = bitext[k] { sub.append(hit); continue }
+                if let hit = contained(k) { sub.append(hit); continue }
+                sub.append(GuwenRules.render(t))
             }
-            parts.append(GuwenRules.render(s))
+            parts.append(sub.joined())
         }
-        let out = parts.joined()
-        return (out.trimmed, matched)
+        return (parts.joined().trimmed, allAuthoritative && !parts.isEmpty)
+    }
+
+    /// 子串命中：用有限长度的子串反查，避免对 8 万条语料做 O(n) 全表扫描
+    private func contained(_ key: String) -> String? {
+        guard key.count >= 8 else { return nil }
+        let chars = Array(key)
+        let hi = min(24, chars.count)
+        guard hi >= 8 else { return nil }
+        for n in stride(from: hi, through: 8, by: -1) {
+            for i in 0...(chars.count - n) {
+                let s = String(chars[i..<(i + n)])
+                if let v = bitext[s] { return v }
+            }
+        }
+        return nil
     }
 
     func translate(_ text: String) -> String { translateWithMatch(text).0 }
+
+    /// 与语料库一致的分句粒度：只按句末标点切，保留标点
+    private func coarseSplit(_ text: String) -> [String] {
+        var out: [String] = []
+        var cur = ""
+        for ch in text {
+            cur.append(ch)
+            if "。！？；".contains(ch) {
+                let t = cur.trimmed
+                if t.count > 1 { out.append(t) }
+                cur = ""
+            }
+        }
+        if cur.trimmed.count > 1 { out.append(cur.trimmed) }
+        return out.isEmpty ? [text] : out
+    }
 
     private func split(_ text: String) -> [String] {
         var out: [String] = []

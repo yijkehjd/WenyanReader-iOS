@@ -57,7 +57,14 @@ struct ReaderView: View {
                 .padding()
             }
             .background(Color(hex: theme.background).ignoresSafeArea())
-            .onAppear { load(proxy: proxy) }
+            .onAppear {
+                load(proxy: proxy)
+                // 按书名预取该书的句子级权威译文，加载完成后自动刷新本章译文
+                ParallelCorpusService.shared.prefetch(bookTitle: book.title)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .wenyanCorpusReady)) { _ in
+                retryTranslations()
+            }
             .onChange(of: chapterIndex) { _ in
                 store.setProgress(bookId: book.id, chapter: chapterIndex, paragraph: 0)
                 load(proxy: nil)
