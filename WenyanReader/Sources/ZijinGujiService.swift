@@ -9,9 +9,9 @@ final class ZijinGujiService {
     static let sourceName = "子衿古籍·公版馆藏"
 
     private let catalogURLs = [
-        "https://cdn.jsdelivr.net/gh/jingweipro/zijin-guji-data@main/catalog-sharing.json",
-        "https://raw.githubusercontent.com/jingweipro/zijin-guji-data/main/catalog-sharing.json",
-        "https://fastly.jsdelivr.net/gh/jingweipro/zijin-guji-data@main/catalog-sharing.json"
+        "https://cdn.jsdelivr.net/gh/jingweipro/zijin-guji-data/catalog-sharing.json",
+        "https://fastly.jsdelivr.net/gh/jingweipro/zijin-guji-data@main/catalog-sharing.json",
+        "https://raw.githubusercontent.com/jingweipro/zijin-guji-data/main/catalog-sharing.json"
     ]
     private let contentBases = [
         "https://cdn.jsdelivr.net/gh/jingweipro/zijin-guji-data@main/books/",
