@@ -33,7 +33,7 @@ WenyanReader/
   Views/     BookshelfView.swift, AddBookView.swift, ReaderView.swift, SourcesView.swift, SettingsView.swift
   Resources/ Assets.xcassets（AppIcon，「文言」文字 LOGO）、AppIcon*.png、
              ClassicCatalog.json（62 部公版古籍目录）、ShidianIndex.json（识典古籍公开索引）、
-             Bitext.json（3117 组 CC0 古译今对照）
+             Bitext.json（9548 组 CC0 古译今对照）
 ```
 
 ## 功能实现要点
@@ -46,7 +46,7 @@ WenyanReader/
 | 其他通道 | 子衿公版馆藏 240 部（多 CDN 镜像，逐书 `content.json`，保留版本/许可/署名）+ 维基文库公版 API + 公版离线书库；书名直搜聚合全部通道，简繁双向匹配，结果按「可读公版优先、网页通道最后」排序 |
 | 声明式规则 | 仅 CSS / XPath / JSONPath 子集、Legado 默认规则（`class.`/`tag.`/`@` 层级/`.N` 索引/`##` 正则）、正则替换；兼容新版字符串化规则组与老式扁平字段 + `searchKey` 占位符；`RuleSafety` 过滤 `<js>`、`@js:`、`eval(` 等脚本源 |
 | 本地导入 | TXT（UTF-8 / GB18030 自动识别）+ EPUB（纯 Swift MiniZIP + DEFLATE，解析 container.xml / OPF spine），章节与段落切分 |
-| 逐段译文 | **本机即时出译文**：内置 CC0 古译今对照库（NiuTrans Classical-Modern 双语语料节选 3117 组句子级权威译文）+ 文言虚词/句式规则意译，零网络零 Key，永不出现「一直正在翻译」；在线匿名通道 / 自定义大模型随后异步精译增强并写 SQLite 缓存，失败静默保留本机译文；阅读页区分「本机即时 / 在线精译」并支持重试 |
+| 逐段译文 | **本机即时出译文**：内置 CC0 古译今对照库（NiuTrans Classical-Modern 双语语料 9548 组句子级权威译文，含《黄帝内经》素问/灵枢 162 篇）+ 文言虚词/句式规则意译，零网络零 Key，永不出现「一直正在翻译」；在线匿名通道 / 自定义大模型随后异步精译增强并写 SQLite 缓存，失败静默保留本机译文；阅读页区分「本机即时 / 在线精译」并支持重试 |
 | 朗读 | 可插拔引擎：开源中文音色（Kokoro-82M-v1.1-zh / Apache-2.0、MeloTTS / MIT 的免 Key 公开推理端点）→ Edge 神经语音（Sec-MS-GEC v2 + WebSocket + SSML `mstts:express-as`/`prosody`/`break`/`emphasis`）→ Pollinations 免费音频 → iOS 高质量中文系统语音（自动挑增强音色、逐句韵律起伏与情感停顿）；上下文情感判定注入语调与停顿；三种朗读模式、后台音频、语速、连续听书 |
 | 升级口 | 设置页可配置翻译与 TTS 的 API Key / Base URL / 模型名 / 音色 ID 与开源音色选择，热切换 OpenAI 兼容翻译与 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等情感 TTS，无需重新编译 |
 | 密钥安全 | 用户 Key 仅保存在设备本地 UserDefaults，不进入仓库、日志与构建产物 |

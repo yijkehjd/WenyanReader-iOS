@@ -1,7 +1,7 @@
 import Foundation
 
 /// 本机翻译引擎：零网络、零 Key、零费用、即时返回，绝不出现「一直正在翻译」。
-/// 1) 内置 CC0 古译今对照库（NiuTrans Classical-Modern 双语语料节选，3117 组句子级权威译文）；
+/// 1) 内置 CC0 古译今对照库（NiuTrans Classical-Modern 双语语料节选，9548 组句子级权威译文）；
 /// 2) 未命中的句子用文言虚词 / 句式规则做通顺意译；
 /// 3) 在线大模型通道仅作为可选的异步精译增强，失败不影响阅读。
 final class LocalTranslationEngine {
