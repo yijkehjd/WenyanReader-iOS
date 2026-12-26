@@ -31,6 +31,10 @@ final class AppSettings: ObservableObject {
     @Published var theme: Int
     @Published var speechMode: Int
     @Published var speechRate: Double
+    @Published var speechPitch: Double         // 音调 0.8~1.2（借鉴 edge-tts / ColorTxt）
+    @Published var sleepTimerMinutes: Int      // 0 关 / 15 / 30 / 45 / 60 / -1 读完本章停
+    @Published var autoPlayNextChapter: Bool   // 跨章自动连播
+    @Published var followReadingHighlight: Bool // 边听边读：自动滚动并高亮当前段
     @Published var edgeVoice: String
     @Published var openVoice: String
     // 借鉴子衿古籍阅读器：竖排、简繁、版框界栏
@@ -59,6 +63,10 @@ final class AppSettings: ObservableObject {
         theme = d.object(forKey: "theme") as? Int ?? 0
         speechMode = d.object(forKey: "speech_mode") as? Int ?? 0
         speechRate = d.object(forKey: "speech_rate") as? Double ?? 1.0
+        speechPitch = d.object(forKey: "speech_pitch") as? Double ?? 1.0
+        sleepTimerMinutes = d.object(forKey: "sleep_timer") as? Int ?? 0
+        autoPlayNextChapter = d.object(forKey: "auto_next_chapter") as? Bool ?? true
+        followReadingHighlight = d.object(forKey: "follow_reading") as? Bool ?? true
         edgeVoice = d.string(forKey: "edge_voice") ?? EdgeVoices.defaultId
         openVoice = d.string(forKey: "open_voice") ?? "zf_001"
         verticalReading = d.object(forKey: "vertical_reading") as? Bool ?? false
@@ -81,6 +89,10 @@ final class AppSettings: ObservableObject {
         d.set(theme, forKey: "theme")
         d.set(speechMode, forKey: "speech_mode")
         d.set(speechRate, forKey: "speech_rate")
+        d.set(speechPitch, forKey: "speech_pitch")
+        d.set(sleepTimerMinutes, forKey: "sleep_timer")
+        d.set(autoPlayNextChapter, forKey: "auto_next_chapter")
+        d.set(followReadingHighlight, forKey: "follow_reading")
         d.set(edgeVoice, forKey: "edge_voice")
         d.set(voiceMode, forKey: "voice_mode")
         d.set(onlineEnhance, forKey: "online_enhance")

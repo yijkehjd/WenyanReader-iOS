@@ -90,11 +90,14 @@ enum GuwenPreprocessor {
     }
 
     /// 生成带情感、停顿、重音与语调的 SSML（Edge 神经语音）
-    static func ssml(text: String, emotion: Emotion, rate: Double, voice: String) -> String {
+    static func ssml(text: String, emotion: Emotion, rate: Double, voice: String, pitch: Double = 1.0) -> String {
         let speak = speechText(for: punctuate(text))
         let ratePct = Int((rate - 1.0) * 100)
         let baseRate = ratePct >= 0 ? "+\(ratePct)%" : "\(ratePct)%"
         let emotionRate = combine(baseRate, emotion.rateBoost)
+        let emotionPitch = Int(emotion.pitch.replacingOccurrences(of: "%", with: "")) ?? 0
+        let totalPitch = emotionPitch + Int((pitch - 1.0) * 100)
+        let finalPitch = totalPitch >= 0 ? "+\(totalPitch)%" : "\(totalPitch)%"
         // 只使用该音色确定支持的 express-as 风格；方言音色省略该标签，避免服务端拒绝合成
         let style = EdgeVoices.style(for: voice, emotion: emotion)
         let degree = emotion == .tragic ? "1.5" : (emotion == .inspired ? "1.4" : "1.2")
@@ -105,7 +108,7 @@ enum GuwenPreprocessor {
             let pause = emotion == .tragic ? 520 : (emotion == .gloomy ? 420 : (emotion == .inspired ? 220 : 320))
             let core = (emotion == .inspired || emotion == .tragic) && i == 0
                 ? "<emphasis level=\"moderate\">\(sentence)</emphasis>" : sentence
-            let prosody = "<prosody pitch=\"\(emotion.pitch)\" rate=\"\(emotionRate)\">\(core)</prosody>"
+            let prosody = "<prosody pitch=\"\(finalPitch)\" rate=\"\(emotionRate)\">\(core)</prosody>"
             let wrapped = style.map { "<mstts:express-as style=\"\($0)\" styledegree=\"\(degree)\">\(prosody)</mstts:express-as>" } ?? prosody
             body += wrapped + "<break time=\"\(pause)ms\"/>"
         }

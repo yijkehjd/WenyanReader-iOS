@@ -1,20 +1,27 @@
 import Foundation
 import AVFoundation
+import MediaPlayer
 import SwiftUI
+
+extension Notification.Name {
+    /// 本章朗读完毕且开启跨章连播时发出，由阅读页以当前章节状态接管加载下一章
+    static let wenyanSpeechChapterEnd = Notification.Name("wenyanSpeechChapterEnd")
+}
 
 struct SpeechItem {
     let text: String
     let emotion: Emotion
     let label: String
+    var paragraphIndex: Int = -1
 }
 
-/// 朗读播放器：连续听书、断点续播、播放暂停停止、语速、后台音频、情感语调与停顿。
-/// 三个关键修复：
-/// 1) **预取下一段**：当前段播放的同时就在后台合成下一段，段与段之间零等待（旧版每段
-///    都要现场合成，在线通道慢时每段之间空等 3 秒以上，表现为「不能连续播放」）；
-/// 2) **看门狗**：合成阶段 10 秒无结果、播放阶段无任何发声 3 秒即自动跳下一段，
-///    任何引擎卡死都不会让朗读停在「正在合成」；
-/// 3) **全部播放操作回到主线程**，AVSpeechSynthesizer / AVAudioPlayer 行为可控。
+/// 朗读播放器：连续听书、断点续播、播放暂停停止、语速音调、后台音频、情感语调与停顿。
+/// 听书体验加固（借鉴 legadoC / candela / moyin-reader / ColorTxt）：
+/// 1) **预取下一段** + 双看门狗：段间零等待、任何引擎卡死都不会停在「正在合成」；
+/// 2) **锁屏 / 控制中心 / 耳机线控**：MPRemoteCommandCenter + NowPlaying 信息；
+/// 3) **音频中断恢复**：来电、耳机插拔自动暂停 / 恢复；
+/// 4) **睡眠定时**（分钟数或读完本章停）与 **跨章自动连播** 回调；
+/// 5) **边听边读同步**：对外发布 currentParagraphIndex，阅读页高亮并滚动到当前段。
 final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
     static let shared = SpeechPlayer()
 
@@ -22,6 +29,10 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
     @Published var currentLabel = ""
     @Published var status = "未播放"
     @Published var engineName = ""
+    @Published var currentParagraphIndex = -1
+
+    /// 书名 · 章节名，用于锁屏 / 控制中心显示
+    var contextTitle = "文言阅"
 
     private enum Phase { case idle, synthesizing, playing }
     private var phase: Phase = .idle
@@ -37,11 +48,20 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
     private var prefetched: [Int: TTSPayload] = [:]
     private var prefetching = Set<Int>()
     private var watchdog: DispatchWorkItem?
+    private var sleepTimer: Timer?
+    private var stopAtChapterEnd = false
 
     private override init() {
         super.init()
         synthesizer.delegate = self
         configureSession()
+        setupRemoteCommands()
+        setupAudioObservers()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        sleepTimer?.invalidate()
     }
 
     private func configureSession() {
@@ -50,6 +70,110 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
             try s.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             try s.setActive(true)
         } catch { }
+    }
+
+    // MARK: - 锁屏 / 控制中心 / 耳机线控
+
+    private func setupRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        c.playCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            if !self.isPlaying { self.resume() }
+            return .success
+        }
+        c.pauseCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            if self.isPlaying { self.pause() }
+            return .success
+        }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            if self.isPlaying { self.pause() } else { self.resume() }
+            return .success
+        }
+        c.nextTrackCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.next()
+            return .success
+        }
+        c.previousTrackCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.previous()
+            return .success
+        }
+    }
+
+    private func updateNowPlaying() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard isPlaying || !currentLabel.isEmpty else {
+            center.nowPlayingInfo = nil
+            return
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: currentLabel.isEmpty ? contextTitle : currentLabel,
+            MPMediaItemPropertyArtist: contextTitle,
+            MPMediaItemPropertyAlbumTitle: "文言阅 · 听书",
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rate : 0
+        ]
+        if !engineName.isEmpty { info[MPMediaItemPropertyComment] = engineName }
+        center.nowPlayingInfo = info
+    }
+
+    private func setupAudioObservers() {
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(handleInterruption(_:)),
+                       name: AVAudioSession.interruptionNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleRouteChange(_:)),
+                       name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    @objc private func handleInterruption(_ note: Notification) {
+        guard let info = note.userInfo,
+              let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
+        DispatchQueue.main.async {
+            switch type {
+            case .began:
+                if self.isPlaying { self.pause(); self.status = "来电或音频中断，已自动暂停" }
+            case .ended:
+                let optValue = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                let options = AVAudioSession.InterruptionOptions(rawValue: optValue)
+                if options.contains(.shouldResume) { self.resume() }
+            @unknown default:
+                break
+            }
+        }
+    }
+
+    @objc private func handleRouteChange(_ note: Notification) {
+        guard let info = note.userInfo,
+              let reasonValue = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
+        if reason == .oldDeviceUnavailable {
+            DispatchQueue.main.async {
+                if self.isPlaying { self.pause(); self.status = "耳机已断开，已自动暂停" }
+            }
+        }
+    }
+
+    // MARK: 定时关闭
+
+    func setSleepTimer(minutes: Int) {
+        sleepTimer?.invalidate(); sleepTimer = nil
+        stopAtChapterEnd = false
+        guard minutes != 0 else { status = "已关闭定时"; return }
+        if minutes < 0 {
+            stopAtChapterEnd = true
+            status = "将在读完本章后停止"
+            return
+        }
+        sleepTimer = Timer.scheduledTimer(withTimeInterval: Double(minutes) * 60, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.sleepTimer = nil
+            self.stop()
+            self.status = "睡眠定时已到，朗读停止"
+        }
+        status = "已设置 \(minutes) 分钟后自动停止"
     }
 
     // MARK: 控制
@@ -66,6 +190,7 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
         isPlaying = true
         status = "正在启动朗读…"
         playCurrent()
+        updateNowPlaying()
     }
 
     func pause() {
@@ -75,16 +200,19 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
         if synthesizer.isSpeaking { synthesizer.pauseSpeaking(at: .immediate) }
         isPlaying = false
         status = "已暂停"
+        updateNowPlaying()
     }
 
     func resume() {
         pausedByUser = false
         configureSession()
-        if let p = audioPlayer, !p.isPlaying { p.play(); isPlaying = true; status = "播放中"; return }
-        if synthesizer.isPaused { synthesizer.continueSpeaking(); isPlaying = true; status = "播放中"; return }
+        if let p = audioPlayer, !p.isPlaying { p.play(); isPlaying = true; status = "播放中"; updateNowPlaying(); return }
+        if synthesizer.isPaused { synthesizer.continueSpeaking(); isPlaying = true; status = "播放中"; updateNowPlaying(); return }
         // 暂停时若还处于合成阶段：丢弃在途的合成回调（generation+1），重新合成本段
         if phase == .synthesizing { generation += 1 }
         isPlaying = true
+        status = "播放中"
+        updateNowPlaying()
         playCurrent()
     }
 
@@ -95,12 +223,14 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
         if synthesizer.isSpeaking || synthesizer.isPaused { synthesizer.stopSpeaking(at: .immediate) }
         items = []; index = 0; phase = .idle
         prefetched = [:]; prefetching = []
-        isPlaying = false; currentLabel = ""; status = "未播放"
+        isPlaying = false; currentLabel = ""; currentParagraphIndex = -1; status = "未播放"
+        updateNowPlaying()
     }
 
     func setRate(_ r: Double) {
         rate = max(0.5, min(2.0, r))
         audioPlayer?.rate = Float(rate)
+        updateNowPlaying()
     }
 
     func next() {
@@ -109,7 +239,32 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
         if synthesizer.isSpeaking || synthesizer.isPaused { synthesizer.stopSpeaking(at: .immediate) }
         phase = .idle
         index += 1
-        if index >= items.count { stop(); status = "播放完毕"; return }
+        if index >= items.count {
+            if stopAtChapterEnd {
+                stopAtChapterEnd = false
+                stop()
+                status = "读完本章，定时停止"
+                return
+            }
+            if AppSettings.shared.autoPlayNextChapter {
+                stop()
+                NotificationCenter.default.post(name: .wenyanSpeechChapterEnd, object: nil)
+                return
+            }
+            stop()
+            status = "播放完毕"
+            return
+        }
+        playCurrent()
+    }
+
+    func previous() {
+        guard !items.isEmpty else { return }
+        cancelWatchdog()
+        audioPlayer?.stop(); audioPlayer = nil
+        if synthesizer.isSpeaking || synthesizer.isPaused { synthesizer.stopSpeaking(at: .immediate) }
+        phase = .idle
+        index = index > 0 ? index - 1 : 0
         playCurrent()
     }
 
@@ -123,6 +278,8 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
         if item.text.trimmed.isEmpty { index += 1; playCurrent(); return }
         phase = .synthesizing
         currentLabel = item.label
+        currentParagraphIndex = item.paragraphIndex
+        updateNowPlaying()
         // 1) 预取命中：零等待直接出声
         if let ready = prefetched.removeValue(forKey: index) {
             handle(ready, g: g)
@@ -153,6 +310,7 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
         phase = .playing
         status = "播放中 · \(index + 1)/\(items.count)"
         engineName = TTSService.shared.currentEngineName()
+        updateNowPlaying()
         prefetchNext(g: g)
         armStallWatchdog(g: g)
         switch payload {
@@ -173,6 +331,7 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
             let sentences = GuwenPreprocessor.splitSentencesPublic(text).filter { !$0.trimmed.isEmpty }
             guard !sentences.isEmpty else { next(); return }
             let voice = SystemVoice.best()
+            let userPitch = AppSettings.shared.speechPitch
             for (i, s) in sentences.enumerated() {
                 let u = AVSpeechUtterance(string: s)
                 u.voice = voice
@@ -184,7 +343,7 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
                 let rate = Float(AVSpeechUtteranceDefaultSpeechRate) * Float(r) * (exclaim ? 1.05 : 1.0)
                 u.rate = min(AVSpeechUtteranceMaximumSpeechRate,
                              max(AVSpeechUtteranceMinimumSpeechRate, rate))
-                u.pitchMultiplier = Float(max(0.5, min(2.0, pitch + wave + (exclaim ? 0.07 : 0))))
+                u.pitchMultiplier = Float(max(0.5, min(2.0, (pitch + wave + (exclaim ? 0.07 : 0)) * userPitch)))
                 u.preUtteranceDelay = i == 0 ? 0.02 : 0.03
                 let inner = s.hasSuffix("，") || s.hasSuffix("、")
                 u.postUtteranceDelay = i == sentences.count - 1 ? pause

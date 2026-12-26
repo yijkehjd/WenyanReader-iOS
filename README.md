@@ -30,7 +30,7 @@ WenyanReader/
              ZijinGujiService.swift, ContentFilter.swift, ParallelCorpusService.swift
   Import/    MiniZIP.swift, LocalImporter.swift
   Translate/ TranslationEngines.swift, LocalTranslationEngine.swift, GuwenPreprocessor.swift, ChineseConverter.swift
-  Speech/    TTSEngines.swift, OpenSourceTTSEngine.swift, EdgeVoices.swift, SpeechPlayer.swift
+  Speech/    TTSEngines.swift, OpenSourceTTSEngine.swift, EdgeVoices.swift, SpeechPlayer.swift, SpeechAudioCache.swift
   Views/     BookshelfView.swift, AddBookView.swift, ReaderView.swift, SourcesView.swift, SettingsView.swift
   Resources/ Assets.xcassets（AppIcon，「文言」文字 LOGO）、AppIcon*.png、
              ClassicCatalog.json（62 部公版古籍目录）、GuWenCatalog.json（15694 部古籍书目索引）、
@@ -51,7 +51,7 @@ WenyanReader/
 | 声明式规则 | 仅 CSS / XPath / JSONPath 子集、Legado 默认规则（`class.`/`tag.`/`@` 层级/`.N` 索引/`##` 正则）、正则替换；兼容新版字符串化规则组与老式扁平字段 + `searchKey` 占位符；`RuleSafety` 过滤 `<js>`、`@js:`、`eval(` 等脚本源 |
 | 本地导入 | TXT（UTF-8 / GB18030 自动识别）+ EPUB（纯 Swift MiniZIP + DEFLATE，解析 container.xml / OPF spine），章节与段落切分 |
 | 逐段译文 | **本机即时出译文，语料优先**：内置权威古译今对照 **86,338 组**（NiuTrans Classical-Modern CC0 17,349 组 + Scagin/CCTC MIT《论语》《史记》《中庸》句对 + BangBOOM/Classical-Chinese GPL-3.0 句级节选 68,989 组精选），句子按句号粒度切分、长子串包含回退、繁简归一化查表；《黄帝内经》素问/灵枢全篇、蒙学与四书命中大幅提升。未命中段落先显示「本机初译」，随后由**免费在线大模型异步精译**（Pollinations 匿名通道，无需 Key，质量门禁过滤乱译，402 限流自动冷却退避）自动替换并写 SQLite 缓存；还接入 `ParallelCorpusService` 按需联网检索整书平行语料（42 对书名、双镜像）。可一键关闭在线增强（完全离线） |
-| 朗读 | **点击工具栏朗读按钮即从上次阅读位置自动开始连续朗读本章**（滚动时自动记录段落进度）；设置页「朗读声音」一键选择：微软 Edge 音色（8 种官方中文音色：晓晓 / 云希 / 云健 / 云扬 / 晓伊 / 云夏等，SSML `mstts:express-as` 风格映射）／ 开源中文音色（Kokoro-82M-v1.1-zh Apache-2.0、MeloTTS MIT）／ iOS 系统语音（离线）。**段间零等待**：当前段播放的同时后台预取下一段音频；「粘性引擎」保持音色一致；3 秒硬超时系统语音兜底；合成 / 播放双看门狗，任何引擎卡死都不会停在「正在合成」。播放中阅读页底部常驻悬浮控制条（当前段 · 所用声音 · 暂停/继续/停止）。已按要求**取消逐段朗读**，只保留逐段译文 |
+| 朗读 / 听书 | **点击工具栏朗读按钮即从上次听书位置自动开始连续朗读**（滚动与听书双进度记忆，独立听书历史可在书架「耳机」入口查看并续听）；设置页「朗读声音」一键选择：微软 Edge 音色（8 种官方中文音色：晓晓 / 云希 / 云健 / 云扬 / 晓伊 / 云夏等，SSML `mstts:express-as` 风格映射，并支持语速 / 音调调节与音色试听）／ 开源中文音色（Kokoro-82M-v1.1-zh Apache-2.0、MeloTTS MIT）／ iOS 系统语音（离线）。**段间零等待**：当前段播放的同时后台预取下一段音频；「粘性引擎」保持音色一致；3 秒硬超时系统语音兜底；合成 / 播放双看门狗，任何引擎卡死都不会停在「正在合成」。**听书体验加固**（借鉴 legadoC / candela / moyin-reader / ColorTxt）：按「文本+音色+语速」持久化 SQLite/Caches 音频缓存（120MB 上限、可清理），重听零流量、支持**整章预下载离线听**；接入 `MPRemoteCommandCenter` 锁屏 / 控制中心 / 耳机线控与 NowPlaying 显示；来电、拔耳机自动暂停与恢复；睡眠定时（15/30/45/60 分钟或读完本章停）；**跨章自动连播**；**边听边读**（自动滚动并高亮当前朗读段）；播放中阅读页底部常驻悬浮控制条（上一段 / 暂停 / 下一段 / 停止 · 当前声音与状态）。已按要求**取消逐段朗读**，只保留逐段译文 |
 | 升级口 | 设置页可配置翻译与 TTS 的 API Key / Base URL / 模型名 / 音色 ID 与开源音色选择，热切换 OpenAI 兼容翻译与 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等情感 TTS，无需重新编译 |
 | 密钥安全 | 用户 Key 仅保存在设备本地 UserDefaults，不进入仓库、日志与构建产物 |
 | 阅读体验 | 书架（支持编辑多选 / 全选 / 批量移出书架）、SQLite 进度记忆、章节目录、字号与 5 套背景主题（含宣白朱栏）、右起竖排阅读、简繁显示切换、朱丝版框界栏、全文检索；已按要求**取消书签 / 笔记**相关入口与编辑面板 |

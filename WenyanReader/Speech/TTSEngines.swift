@@ -81,7 +81,7 @@ final class EdgeTTSEngine: TTSEngine {
         req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         req.setValue("no-cache", forHTTPHeaderField: "Pragma")
         let task = URLSession.shared.webSocketTask(with: req)
-        let ssml = GuwenPreprocessor.ssml(text: text, emotion: emotion, rate: rate, voice: s.edgeVoice)
+        let ssml = GuwenPreprocessor.ssml(text: text, emotion: emotion, rate: rate, voice: s.edgeVoice, pitch: s.speechPitch)
         let config = "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":false,\"wordBoundaryEnabled\":false},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}"
         let configFrame = "X-Timestamp:\(ISO8601DateFormatter().string(from: Date()))\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n\(config)"
         let ssmlFrame = "X-RequestId:\(conn)\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:\(ISO8601DateFormatter().string(from: Date()))Z\r\nPath:ssml\r\n\r\n\(ssml)"
@@ -176,7 +176,7 @@ final class SystemTTSEngine: TTSEngine {
         case .neutral: pitch = 1.0; boost = 1.0; pause = 0.26
         }
         completion(.system(text: GuwenPreprocessor.speechText(for: text),
-                           rate: rate * boost, pitch: pitch, pause: pause))
+                           rate: rate * boost, pitch: pitch * AppSettings.shared.speechPitch, pause: pause))
     }
 }
 
@@ -279,6 +279,14 @@ final class TTSService {
 
     func synthesize(text: String, emotion: Emotion, rate: Double, completion: @escaping (TTSPayload?) -> Void) {
         let once = TTSOnce(completion)
+        let cache = SpeechAudioCache.shared
+        let cacheKey = cache.key(text: text, emotion: emotion, rate: rate)
+        // 0) 已缓存音频直接出声：断网可用、零流量、零等待（离线音色等价实现）
+        if let data = cache.data(for: cacheKey) {
+            lock.lock(); engineName = "本地音频缓存"; sticky = nil; lock.unlock()
+            once.finish(.audio(data, "mp3"))
+            return
+        }
         let fallback = {
             self.lock.lock(); self.engineName = "iOS 系统语音"; self.sticky = nil; self.lock.unlock()
             SystemTTSEngine.shared.synthesize(text: text, emotion: emotion, rate: rate) { once.finish($0) }
@@ -299,6 +307,9 @@ final class TTSService {
                     self.lock.unlock()
                     return
                 }
+                if case .audio(let data, _) = payload {
+                    DispatchQueue.global(qos: .utility).async { cache.store(data, for: cacheKey) }
+                }
                 self.lock.lock(); self.sticky = e; self.engineName = e.name; self.lock.unlock()
                 once.finish(payload)
             }
@@ -312,5 +323,15 @@ final class TTSService {
         }
         // 在线服务不可达 / 排队时，3 秒后用离线系统语音立即起播，绝不空等
         DispatchQueue.global().asyncAfter(deadline: .now() + 3.0) { fallback() }
+    }
+
+    /// 章节预下载：只补齐尚未缓存的段落音频，供离线收听（借鉴 candela / legadoC 批量缓存）
+    func prefetch(text: String, emotion: Emotion, rate: Double, completion: ((Bool) -> Void)? = nil) {
+        let cache = SpeechAudioCache.shared
+        let key = cache.key(text: text, emotion: emotion, rate: rate)
+        if cache.data(for: key) != nil { completion?(true); return }
+        synthesize(text: text, emotion: emotion, rate: rate) { payload in
+            if case .audio = payload { completion?(true) } else { completion?(false) }
+        }
     }
 }

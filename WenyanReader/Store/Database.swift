@@ -41,6 +41,9 @@ final class Database {
           id TEXT PRIMARY KEY, bookId TEXT, bookTitle TEXT, chapterIdx INTEGER,
           pIdx INTEGER, excerpt TEXT, note TEXT, createdAt REAL);
         CREATE INDEX IF NOT EXISTS idx_marks ON marks(bookId, chapterIdx, pIdx);
+        CREATE TABLE IF NOT EXISTS listen_history(
+          bookId TEXT PRIMARY KEY, bookTitle TEXT, chapterIdx INTEGER,
+          pIdx INTEGER, voiceKey TEXT, lastAt REAL);
         """
         sqlite3_exec(db, sql, nil, nil, nil)
     }
@@ -120,6 +123,7 @@ extension Database {
             exec("DELETE FROM translations WHERE bookId=?", [id])
             exec("DELETE FROM progress WHERE bookId=?", [id])
             exec("DELETE FROM marks WHERE bookId=?", [id])
+            exec("DELETE FROM listen_history WHERE bookId=?", [id])
         }
         exec("COMMIT")
     }
@@ -220,6 +224,27 @@ extension Database {
     }
 
     func deleteMark(_ id: String) { exec("DELETE FROM marks WHERE id=?", [id]) }
+
+    // MARK: 听书历史（独立续听，借鉴 moyin-reader / legadoC）
+
+    func saveListenHistory(bookId: String, bookTitle: String, chapter: Int, paragraph: Int, voiceKey: String) {
+        exec("INSERT OR REPLACE INTO listen_history VALUES(?,?,?,?,?,?)",
+             [bookId, bookTitle, String(chapter), String(paragraph), voiceKey, String(Date().timeIntervalSince1970)])
+    }
+
+    func allListenHistory() -> [ListenRecord] {
+        rows("SELECT * FROM listen_history ORDER BY lastAt DESC LIMIT 30").map {
+            ListenRecord(bookId: $0["bookId"] ?? "", bookTitle: $0["bookTitle"] ?? "",
+                         chapterIdx: Int($0["chapterIdx"] ?? "") ?? 0,
+                         pIdx: Int($0["pIdx"] ?? "") ?? 0,
+                         voiceKey: $0["voiceKey"] ?? "",
+                         lastAt: Double($0["lastAt"] ?? "") ?? 0)
+        }
+    }
+
+    func deleteListenHistory(_ bookId: String) {
+        exec("DELETE FROM listen_history WHERE bookId=?", [bookId])
+    }
 
     func searchParagraphs(_ keyword: String, bookId: String? = nil) -> [SearchResult] {
         var sql = """

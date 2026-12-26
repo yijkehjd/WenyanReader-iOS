@@ -11,6 +11,7 @@ struct BookshelfView: View {
     @State private var selectionMode = false
     @State private var selected: Set<String> = []
     @State private var showDeleteConfirm = false
+    @State private var showListenHistory = false
 
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 16)]
 
@@ -94,6 +95,7 @@ struct BookshelfView: View {
                     HStack(spacing: 14) {
                         if !selectionMode {
                             Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
+                            Button { showListenHistory = true } label: { Image(systemName: "headphones") }
                             Button { showAdd = true } label: { Image(systemName: "plus") }
                         }
                         Button {
@@ -119,6 +121,9 @@ struct BookshelfView: View {
             }
             .sheet(isPresented: $showAdd) { AddBookView() }
             .sheet(isPresented: $showSearch) { GlobalSearchView { jump($0, $1) } }
+            .sheet(isPresented: $showListenHistory) { ListenHistoryView { bookId, chapter in
+                jump(bookId, chapter)
+            } }
         }
     }
 
@@ -197,6 +202,41 @@ private struct GlobalSearchView: View {
         let k = keyword.trimmed
         guard !k.isEmpty else { return }
         results = store.searchParagraphs(k)
+    }
+}
+
+/// 听书历史：按最近收听排序，点击直达该章；进入阅读页点朗读即从上次听书位置续播
+private struct ListenHistoryView: View {
+    let onJump: (String, Int) -> Void
+    @EnvironmentObject var store: LibraryStore
+    @Environment(\.dismiss) var dismiss
+
+    var body: some View {
+        NavigationView {
+            List {
+                let records = store.listenHistory()
+                if records.isEmpty {
+                    Text("还没有听书记录。打开任意书籍点右上角朗读按钮即可开始。")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                ForEach(records) { r in
+                    Button {
+                        onJump(r.bookId, r.chapterIdx)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(r.bookTitle).font(.headline)
+                            HStack {
+                                Text("第\(r.chapterIdx + 1)章 · 第\(r.pIdx + 1)段")
+                                Spacer()
+                                Text(Date(timeIntervalSince1970: r.lastAt), style: .relative)
+                            }.font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("听书历史")
+            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() } } }
+        }
     }
 }
 

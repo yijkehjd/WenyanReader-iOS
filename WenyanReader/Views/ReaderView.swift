@@ -17,6 +17,9 @@ struct ReaderView: View {
     @State private var targetParagraph = -1
     @State private var message = ""
     @State private var lastSeenParagraph = -1
+    @State private var pendingAutoPlay = false
+    @State private var lastScrolledSpeech = -1
+    @State private var preloadProgress = ""
 
     init(book: Book, startChapter: Int = -1) {
         self.book = book
@@ -47,6 +50,7 @@ struct ReaderView: View {
                                        theme: theme, fontSize: settings.fontSize,
                                        vertical: settings.verticalReading,
                                        frame: settings.showFrame,
+                                       highlighted: player.isPlaying && player.currentParagraphIndex == p.index,
                                        onVisible: { _ in recordProgress(p.index) })
                         .id(p.id)
                     }
@@ -61,14 +65,35 @@ struct ReaderView: View {
             .background(Color(hex: theme.background).ignoresSafeArea())
             .onAppear {
                 load(proxy: proxy)
+                installSpeechContext()
                 // 按书名预取该书的句子级权威译文，加载完成后自动刷新本章译文
                 ParallelCorpusService.shared.prefetch(bookTitle: book.title)
             }
             .onReceive(NotificationCenter.default.publisher(for: .wenyanCorpusReady)) { _ in
                 retryTranslations()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .wenyanSpeechChapterEnd)) { _ in
+                let cs = chapters
+                if chapterIndex + 1 < cs.count {
+                    pendingAutoPlay = true
+                    chapterIndex += 1
+                } else {
+                    message = "全书已朗读完毕"
+                }
+            }
+            .onReceive(player.$currentParagraphIndex) { idx in
+                guard player.isPlaying, settings.followReadingHighlight,
+                      idx >= 0, idx < paragraphs.count, idx != lastScrolledSpeech else { return }
+                lastScrolledSpeech = idx
+                store.recordListen(bookId: book.id, bookTitle: currentBook.title,
+                                   chapter: chapterIndex, paragraph: idx)
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    proxy.scrollTo(paragraphs[idx].id, anchor: .center)
+                }
+            }
             .onChange(of: chapterIndex) { _ in
                 store.setProgress(bookId: book.id, chapter: chapterIndex, paragraph: 0)
+                installSpeechContext()
                 load(proxy: nil)
             }
             .onChange(of: currentBook.translationEnabled) { enabled in
@@ -154,6 +179,11 @@ struct ReaderView: View {
 
     private func afterParagraphs(proxy: ScrollViewProxy?) {
         if currentBook.translationEnabled { loadTranslations() }
+        if pendingAutoPlay && !paragraphs.isEmpty {
+            pendingAutoPlay = false
+            startListening(from: 0, auto: true)
+            return
+        }
         let target = targetParagraph >= 0 ? targetParagraph
             : (currentBook.lastChapter == chapterIndex ? currentBook.lastParagraph : -1)
         if target >= 0 && target < paragraphs.count {
@@ -193,19 +223,36 @@ struct ReaderView: View {
         loadTranslations()
     }
 
-    // MARK: 朗读（点击即自动连续播放本章，从上次阅读位置起）
+    // MARK: 朗读（点击即自动连续播放，跨章连播、断点续播、听书历史）
 
-    private func startListening() {
+    private func installSpeechContext() {
+        player.contextTitle = "\(currentBook.title) · \(chapterTitle)"
+    }
+
+    private func startListening(from: Int? = nil, auto: Bool = false) {
         guard !paragraphs.isEmpty else { message = "本章暂无正文可朗读"; return }
-        let start = max(0, min(paragraphs.count - 1,
+        let history = store.listenHistory().first { $0.bookId == book.id }
+        let start: Int
+        if let explicit = from {
+            start = max(0, min(paragraphs.count - 1, explicit))
+        } else if let h = history, h.chapterIdx == chapterIndex {
+            start = max(0, min(paragraphs.count - 1, h.pIdx))
+        } else {
+            start = max(0, min(paragraphs.count - 1,
                                currentBook.lastChapter == chapterIndex ? currentBook.lastParagraph : 0))
+        }
         let items = buildSpeechItems(paragraphs: Array(paragraphs.suffix(from: start)),
                                      translations: translations, chapterTitle: chapterTitle,
-                                     mode: settings.mode, display: { settings.display($0) })
+                                     mode: settings.mode, display: { settings.display($0) },
+                                     baseIndex: start)
         guard !items.isEmpty else { message = "本章暂无正文可朗读"; return }
+        installSpeechContext()
+        lastScrolledSpeech = -1
         player.play(items: items, rate: settings.speechRate)
-        message = start > 0 ? "已从第 \(start + 1) 段（上次阅读位置）开始连续朗读"
-                            : "已自动开始连续朗读本章（\(items.count) 段）"
+        store.recordListen(bookId: book.id, bookTitle: currentBook.title, chapter: chapterIndex, paragraph: start)
+        message = auto ? "已自动连播下一章"
+                  : (start > 0 ? "已从第 \(start + 1) 段（上次听书位置）开始连续朗读"
+                               : "已自动开始连续朗读本章（\(items.count) 段）")
     }
 
     private var catalogSheet: some View {
@@ -232,21 +279,22 @@ struct ReaderView: View {
 /// 构造连续朗读片段（阅读器与朗读面板共用）
 private func buildSpeechItems(paragraphs: [Paragraph], translations: [String: String],
                              chapterTitle: String, mode: SpeechMode,
-                             display: (String) -> String) -> [SpeechItem] {
+                             display: (String) -> String, baseIndex: Int = 0) -> [SpeechItem] {
     var items: [SpeechItem] = []
     for (i, p) in paragraphs.enumerated() {
         let e = GuwenPreprocessor.emotion(text: p.text,
             context: i > 0 ? paragraphs[i - 1].text : "")
         let t = display(translations[p.id] ?? LocalFallbackTranslation.translate(p.text))
         let o = display(p.text)
+        let pIdx = baseIndex + i
         switch mode {
         case .original:
-            items.append(SpeechItem(text: o, emotion: e, label: "\(chapterTitle) · \(i + 1)"))
+            items.append(SpeechItem(text: o, emotion: e, label: "\(chapterTitle) · \(pIdx + 1)", paragraphIndex: pIdx))
         case .translated:
-            items.append(SpeechItem(text: t, emotion: e, label: "\(chapterTitle) · 译文 \(i + 1)"))
+            items.append(SpeechItem(text: t, emotion: e, label: "\(chapterTitle) · 译文 \(pIdx + 1)", paragraphIndex: pIdx))
         case .both:
-            items.append(SpeechItem(text: o, emotion: e, label: "\(chapterTitle) · 原文 \(i + 1)"))
-            items.append(SpeechItem(text: t, emotion: e, label: "\(chapterTitle) · 译文 \(i + 1)"))
+            items.append(SpeechItem(text: o, emotion: e, label: "\(chapterTitle) · 原文 \(pIdx + 1)", paragraphIndex: pIdx))
+            items.append(SpeechItem(text: t, emotion: e, label: "\(chapterTitle) · 译文 \(pIdx + 1)", paragraphIndex: pIdx))
         }
     }
     return items
@@ -264,6 +312,7 @@ private struct ParagraphBlock: View {
     let fontSize: Double
     let vertical: Bool
     let frame: Bool
+    var highlighted: Bool = false
     var onVisible: (Int) -> Void = { _ in }
 
     var body: some View {
@@ -282,8 +331,11 @@ private struct ParagraphBlock: View {
             .padding(frame ? 10 : 0)
             .overlay(
                 RoundedRectangle(cornerRadius: 4)
-                    .stroke(Color(hex: "A8342A").opacity(frame ? 0.45 : 0), lineWidth: 1)
+                    .stroke(Color(hex: "A8342A").opacity(frame || highlighted ? 0.45 : 0),
+                            lineWidth: highlighted ? 2 : 1)
             )
+            .background(highlighted ? Color.accentColor.opacity(0.09) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
             Text("· \(p.index + 1)").font(.caption2).foregroundColor(Color(hex: theme.secondary))
             if translated {
                 VStack(alignment: .leading, spacing: 6) {
@@ -324,11 +376,17 @@ private struct SpeechFloatingBar: View {
                     .font(.caption2).foregroundColor(.secondary).lineLimit(1)
             }
             Spacer()
+            Button { player.previous() } label: {
+                Image(systemName: "backward.circle.fill").font(.title2)
+            }
             Button {
                 if player.isPlaying { player.pause() } else { player.resume() }
             } label: {
                 Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.title2)
+            }
+            Button { player.next() } label: {
+                Image(systemName: "forward.circle.fill").font(.title2)
             }
             Button {
                 player.stop()
@@ -433,6 +491,7 @@ private struct SearchPanel: View {
 private struct SpeechPanel: View {
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var player: SpeechPlayer
+    @EnvironmentObject var store: LibraryStore
     let book: Book
     let paragraphs: [Paragraph]
     let translations: [String: String]
@@ -440,6 +499,7 @@ private struct SpeechPanel: View {
     let chapterIndex: Int
     @Environment(\.dismiss) var dismiss
     @State private var note = ""
+    @State private var preloading = false
 
     var body: some View {
         NavigationView {
@@ -449,24 +509,28 @@ private struct SpeechPanel: View {
                         ForEach(SpeechMode.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
                     }.pickerStyle(.segmented)
                     HStack { Text("语速"); Slider(value: $settings.speechRate, in: 0.5...2.0, step: 0.05); Text(String(format: "%.2fx", settings.speechRate)).font(.caption) }
+                    HStack { Text("音调"); Slider(value: $settings.speechPitch, in: 0.8...1.2, step: 0.02); Text(String(format: "%.2f", settings.speechPitch)).font(.caption) }
                 }
                 Section(header: Text("播放控制")) {
-                    Button("从上次阅读位置连续播放") {
-                        let start = max(0, min(paragraphs.count - 1,
-                                               book.lastChapter == chapterIndex ? book.lastParagraph : 0))
+                    Button("从上次听书位置连续播放") {
+                        let history = store.listenHistory().first { $0.bookId == book.id }
+                        let start = (history?.chapterIdx == chapterIndex) ? (history?.pIdx ?? 0)
+                            : (book.lastChapter == chapterIndex ? book.lastParagraph : 0)
                         let items = buildSpeechItems(paragraphs: Array(paragraphs.suffix(from: start)),
                                                      translations: translations,
                                                      chapterTitle: chapterTitle, mode: settings.mode,
-                                                     display: settings.display)
+                                                     display: settings.display, baseIndex: start)
                         guard !items.isEmpty else { note = "本章暂无正文"; return }
-                        player.play(items: items, rate: settings.speechRate, from: 0)
+                        player.contextTitle = "\(book.title) · \(chapterTitle)"
+                        player.play(items: items, rate: settings.speechRate)
+                        store.recordListen(bookId: book.id, bookTitle: book.title, chapter: chapterIndex, paragraph: start)
                         note = start > 0 ? "已从第 \(start + 1) 段开始播放" : "已从头开始播放"
                     }
                     Button("从头播放本章") { playAll() }
                     HStack {
-                        Button("播放/继续") { if player.isPlaying { player.pause() } else { player.resume() } }
+                        Button("上一段") { player.previous() }
                         Spacer()
-                        Button("暂停") { player.pause() }
+                        Button("播放/继续") { if player.isPlaying { player.pause() } else { player.resume() } }
                         Spacer()
                         Button("下一段") { player.next() }
                         Spacer()
@@ -474,7 +538,37 @@ private struct SpeechPanel: View {
                     }.buttonStyle(.borderless)
                     Text(player.status).font(.caption).foregroundColor(.secondary)
                 }
-                Section(footer: Text("在线中文音色并发竞速、最多 3 秒必由系统语音起播；断网可用。可在设置页切换开源音色与第一梯队情感 TTS。")) {
+                Section(header: Text("睡眠定时（借鉴 candela / moyin-reader）")) {
+                    Picker("自动停止", selection: $settings.sleepTimerMinutes) {
+                        Text("关闭").tag(0)
+                        Text("15 分钟").tag(15)
+                        Text("30 分钟").tag(30)
+                        Text("45 分钟").tag(45)
+                        Text("60 分钟").tag(60)
+                        Text("读完本章停").tag(-1)
+                    }
+                    .onChange(of: settings.sleepTimerMinutes) { player.setSleepTimer(minutes: $0) }
+                    Toggle("跨章自动连播", isOn: $settings.autoPlayNextChapter)
+                    Toggle("边听边读（自动滚动并高亮当前段）", isOn: $settings.followReadingHighlight)
+                }
+                Section(header: Text("离线听书（音频缓存）"),
+                         footer: Text("已合成的段落按「音色+语速」缓存在本机，重听零流量；预下载后断网也能用所选音色听完整章。缓存上限 120MB，可在设置页清理。")) {
+                    Button {
+                        preloadChapter()
+                    } label: {
+                        HStack {
+                            Label(preloading ? "正在预下载…" : "预下载本章听书音频", systemImage: "arrow.down.circle")
+                            Spacer()
+                            if !preloadProgress.isEmpty { Text(preloadProgress).font(.caption).foregroundColor(.secondary) }
+                        }
+                    }.disabled(preloading || paragraphs.isEmpty)
+                    HStack {
+                        Text("已缓存音频"); Spacer()
+                        Text(String(format: "%.1f MB", Double(SpeechAudioCache.shared.sizeBytes()) / 1048576))
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                }
+                Section(footer: Text("支持锁屏 / 控制中心播放控制与耳机线控；来电、拔耳机自动暂停。在线失败自动回退 iOS 系统语音。")) {
                     if !note.isEmpty { Text(note).font(.caption) }
                 }
             }
@@ -483,13 +577,46 @@ private struct SpeechPanel: View {
         }
     }
 
+    private func preloadChapter() {
+        preloading = true
+        preloadProgress = "0/\(paragraphs.count)"
+        let items = buildSpeechItems(paragraphs: paragraphs, translations: translations,
+                                     chapterTitle: chapterTitle, mode: settings.mode,
+                                     display: settings.display)
+        let group = DispatchGroup()
+        let lock = NSLock()
+        let sem = DispatchSemaphore(value: 3)   // 最多 3 路并发，避免触发在线 TTS 限流
+        var done = 0
+        var ok = 0
+        for item in items {
+            group.enter()
+            DispatchQueue.global(qos: .utility).async {
+                sem.wait()
+                TTSService.shared.prefetch(text: item.text, emotion: item.emotion, rate: settings.speechRate) { success in
+                    sem.signal()
+                    lock.lock(); done += 1; if success { ok += 1 }
+                    let cur = done; lock.unlock()
+                    DispatchQueue.main.async { preloadProgress = "\(cur)/\(items.count)" }
+                    group.leave()
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            preloading = false
+            note = "已缓存 \(ok)/\(items.count) 段，可离线收听"
+            preloadProgress = ""
+        }
+    }
+
     private func playAll() {
         let items = buildSpeechItems(paragraphs: paragraphs, translations: translations,
                                      chapterTitle: chapterTitle, mode: settings.mode,
                                      display: settings.display)
         guard !items.isEmpty else { note = "本章暂无正文"; return }
+        player.contextTitle = "\(book.title) · \(chapterTitle)"
         player.play(items: items, rate: settings.speechRate)
-        note = "已加入 \(items.count) 个朗读片段，支持后台播放"
+        store.recordListen(bookId: book.id, bookTitle: book.title, chapter: chapterIndex, paragraph: 0)
+        note = "已加入 \(items.count) 个朗读片段，支持后台播放与跨章连播"
     }
 }
 

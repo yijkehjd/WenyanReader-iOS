@@ -2,7 +2,9 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var player: SpeechPlayer
     @State private var saved = false
+    @State private var cacheSize: Int64 = 0
 
     private let providers = ["elevenlabs", "openai-compatible"]
 
@@ -53,6 +55,13 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    Button {
+                        player.contextTitle = "文言阅 · 音色试听"
+                        player.play(items: [SpeechItem(text: "子曰：学而时习之，不亦说乎？有朋自远方来，不亦乐乎？",
+                                                       emotion: .calm, label: "音色试听",
+                                                       paragraphIndex: -1)],
+                                    rate: settings.speechRate)
+                    } label: { Label("试听当前音色", systemImage: "speaker.wave.2") }
                 }
 
                 Section(header: Text("进阶：自定义情感 TTS（可选）"), footer: Text("不填 Key 时用上面的内置声音即可。填入 Key 可切换 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等情感 TTS，无需重新编译。")) {
@@ -72,11 +81,33 @@ struct SettingsView: View {
                     }
                 }
 
-                Section(header: Text("朗读偏好")) {
+                Section(header: Text("朗读偏好"), footer: Text("支持锁屏 / 控制中心播放控制与耳机线控；来电、拔耳机自动暂停。已合成音频按「音色+语速」缓存在本机，重听零流量，断网可用。")) {
                     Picker("朗读模式", selection: $settings.speechMode) {
                         ForEach(SpeechMode.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
                     }
                     HStack { Text("语速"); Slider(value: $settings.speechRate, in: 0.5...2.0, step: 0.05); Text(String(format: "%.2fx", settings.speechRate)).font(.caption) }
+                    HStack { Text("音调"); Slider(value: $settings.speechPitch, in: 0.8...1.2, step: 0.02); Text(String(format: "%.2f", settings.speechPitch)).font(.caption) }
+                    Picker("睡眠定时", selection: $settings.sleepTimerMinutes) {
+                        Text("关闭").tag(0)
+                        Text("15 分钟").tag(15)
+                        Text("30 分钟").tag(30)
+                        Text("45 分钟").tag(45)
+                        Text("60 分钟").tag(60)
+                        Text("读完本章停").tag(-1)
+                    }
+                    .onChange(of: settings.sleepTimerMinutes) { player.setSleepTimer(minutes: $0) }
+                    Toggle("跨章自动连播", isOn: $settings.autoPlayNextChapter)
+                    Toggle("边听边读高亮", isOn: $settings.followReadingHighlight)
+                    HStack {
+                        Text("本机音频缓存")
+                        Spacer()
+                        Text(String(format: "%.1f MB", Double(cacheSize) / 1048576))
+                            .font(.caption).foregroundColor(.secondary)
+                        Button("清理") {
+                            SpeechAudioCache.shared.clearAll()
+                            cacheSize = 0
+                        }.font(.caption)
+                    }
                 }
 
                 Section(header: Text("阅读外观")) {
@@ -104,6 +135,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+            .onAppear { cacheSize = SpeechAudioCache.shared.sizeBytes() }
             .onDisappear { settings.save() }
         }
     }

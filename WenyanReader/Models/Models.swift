@@ -40,6 +40,17 @@ struct Paragraph: Codable, Identifiable, Hashable {
     static func pid(_ bookId: String, _ c: Int, _ p: Int) -> String { "\(bookId)#p\(c)_\(p)" }
 }
 
+/// 听书历史：与阅读进度分离，供「继续听」与书架回顾
+struct ListenRecord: Identifiable, Hashable {
+    var id: String { bookId }
+    let bookId: String
+    let bookTitle: String
+    let chapterIdx: Int
+    let pIdx: Int
+    let voiceKey: String
+    let lastAt: Double
+}
+
 /// 声明式规则：只允许 CSS / XPath / JSONPath / 正则替换，不执行任何脚本
 struct SourceRule: Codable, Hashable {
     var css: String?

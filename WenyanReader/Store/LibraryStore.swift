@@ -73,6 +73,12 @@ final class LibraryStore: ObservableObject {
         db.saveProgress(bookId: bookId, chapter: chapter, paragraph: paragraph)
     }
 
+    func recordListen(bookId: String, bookTitle: String, chapter: Int, paragraph: Int) {
+        db.saveListenHistory(bookId: bookId, bookTitle: bookTitle, chapter: chapter,
+                             paragraph: paragraph, voiceKey: SpeechAudioCache.shared.voiceSignature)
+    }
+    func listenHistory() -> [ListenRecord] { db.allListenHistory() }
+
     func chapters(_ bookId: String) -> [Chapter] { db.chapters(bookId) }
     func paragraphs(_ bookId: String, chapter: Int) -> [Paragraph] { db.paragraphs(bookId, chapter: chapter) }
     func hasParagraphs(_ bookId: String, chapter: Int) -> Bool { db.hasParagraphs(bookId, chapter: chapter) }
