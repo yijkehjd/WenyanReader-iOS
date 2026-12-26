@@ -8,6 +8,7 @@ struct ReaderView: View {
     @State private var chapterIndex: Int
     @State private var paragraphs: [Paragraph] = []
     @State private var translations: [String: String] = [:]
+    @State private var translationOnline: [String: Bool] = [:]
     @State private var loading = false
     @State private var showCatalog = false
     @State private var showSpeech = false
@@ -43,6 +44,7 @@ struct ReaderView: View {
                         ParagraphBlock(p: p, text: settings.display(p.text),
                                        translated: currentBook.translationEnabled,
                                        translation: translations[p.id].map { settings.display($0) },
+                                       online: translationOnline[p.id] ?? false,
                                        theme: theme, fontSize: settings.fontSize,
                                        vertical: settings.verticalReading,
                                        frame: settings.showFrame,
@@ -119,6 +121,7 @@ struct ReaderView: View {
         }
         let ch = cs[chapterIndex]
         translations = [:]
+        translationOnline = [:]
         if store.hasParagraphs(book.id, chapter: chapterIndex) {
             paragraphs = store.paragraphs(book.id, chapter: chapterIndex)
             afterParagraphs(proxy: proxy)
@@ -150,20 +153,29 @@ struct ReaderView: View {
     private func loadTranslations() {
         guard currentBook.translationEnabled else { return }
         for (i, p) in paragraphs.enumerated() {
-            if let c = store.cachedTranslation(p.id) { translations[p.id] = c.text; continue }
+            if let c = store.cachedTranslation(p.id) {
+                translations[p.id] = c.text
+                translationOnline[p.id] = !c.engine.hasPrefix("local")
+                continue
+            }
             if translations[p.id] != nil { continue }
-            translations[p.id] = nil
             let before = i > 0 ? paragraphs[i - 1].text : ""
             let after = i + 1 < paragraphs.count ? paragraphs[i + 1].text : ""
             let context = (before + " " + after).trimmed
-            TranslationService.shared.translate(paragraph: p, context: context) { text, _ in
+            TranslationService.shared.translate(paragraph: p, context: context) { text, online in
                 translations[p.id] = text
+                translationOnline[p.id] = online
             }
         }
     }
 
     private func retryTranslations() {
-        for p in paragraphs { store.clearTranslation(p.id); translations[p.id] = nil }
+        for p in paragraphs {
+            store.clearTranslation(p.id)
+            TranslationService.shared.forget(p.id)
+            translations[p.id] = nil
+            translationOnline[p.id] = false
+        }
         loadTranslations()
     }
 
@@ -218,6 +230,7 @@ private struct ParagraphBlock: View {
     let text: String
     let translated: Bool
     let translation: String?
+    let online: Bool
     let theme: ReadingTheme
     let fontSize: Double
     let vertical: Bool
@@ -254,9 +267,12 @@ private struct ParagraphBlock: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Rectangle().fill(Color.accentColor).frame(width: 3, height: 12)
-                        Text("现代汉语译文").font(.caption).foregroundColor(.accentColor)
+                        Text(online ? "现代汉语译文 · 在线精译" : "现代汉语译文 · 本机即时")
+                            .font(.caption).foregroundColor(.accentColor)
+                        Spacer()
+                        Text(online ? "已缓存" : "离线可用").font(.caption2).foregroundColor(.secondary)
                     }
-                    Text(translation ?? "正在翻译…（首次翻译后写入本地缓存，可离线阅读）")
+                    Text(translation ?? "正在准备本机译文…")
                         .font(.system(size: fontSize - 2))
                         .lineSpacing((fontSize - 2) * 0.4)
                         .foregroundColor(Color(hex: theme.secondary))

@@ -16,6 +16,18 @@ final class LibraryStore: ObservableObject {
         books = db.allBooks()
         sources = db.allSources()
         marks = db.allMarks()
+        cleanupLegacyFictionSources()
+    }
+
+    /// 一次性迁移：按用户要求移除历史遗留的网络小说订阅源，只保留内置公版古籍通道。
+    /// 用户仍可在书源页自行添加/导入合规订阅。
+    private func cleanupLegacyFictionSources() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "fiction_cleanup_v2") else { return }
+        let kept = sources.filter { $0.id.hasPrefix("builtin-") }
+        db.saveSources(kept)
+        sources = kept
+        d.set(true, forKey: "fiction_cleanup_v2")
     }
 
     // MARK: 书架
@@ -42,6 +54,12 @@ final class LibraryStore: ObservableObject {
 
     func removeBook(_ id: String) {
         db.deleteBook(id); reload()
+    }
+
+    /// 批量移出书架
+    func removeBooks(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        db.deleteBooks(Array(ids)); reload()
     }
 
     func setTranslation(_ bookId: String, enabled: Bool) {
@@ -98,9 +116,11 @@ final class LibraryStore: ObservableObject {
     /// 首启 / 无书源 / 缺少新增内置公版馆藏时自动联网获取书源（含镜像、去重、失效检测）
     func bootstrapSourcesIfNeeded() {
         let missing = !sources.contains(where: { $0.id == ZijinGujiService.sourceId })
+            || !sources.contains(where: { $0.id == ClassicCatalogService.sourceId })
+            || !sources.contains(where: { $0.id == ShidianGujiService.sourceId })
         guard sources.isEmpty || missing else { return }
         bootstrapping = true
-        status = sources.isEmpty ? "正在自动获取公开书源…" : "正在补充内置公版馆藏并刷新订阅…"
+        status = sources.isEmpty ? "正在启用内置公版古籍通道…" : "正在补充内置公版馆藏并刷新订阅…"
         let existing = sources
         BookSourceManager.shared.autoFetch { [weak self] list, message in
             DispatchQueue.main.async {

@@ -99,7 +99,10 @@ final class NetworkBookService {
         let hasWiki = enabled.contains(where: { $0.id == BuiltinSources.wikisourceId })
         let hasOffline = enabled.contains(where: { $0.id == BuiltinSources.offlineId })
         let hasZijin = enabled.contains(where: { $0.id == ZijinGujiService.sourceId })
-        let attempted = legado.count + (hasWiki ? 1 : 0) + (hasOffline ? 1 : 0) + (hasZijin ? 1 : 0)
+        let hasClassic = enabled.contains(where: { $0.id == ClassicCatalogService.sourceId })
+        let hasShidian = enabled.contains(where: { $0.id == ShidianGujiService.sourceId })
+        let attempted = legado.count + (hasWiki ? 1 : 0) + (hasOffline ? 1 : 0)
+            + (hasZijin ? 1 : 0) + (hasClassic ? 1 : 0) + (hasShidian ? 1 : 0)
 
         for s in legado {
             group.enter()
@@ -117,6 +120,13 @@ final class NetworkBookService {
             group.enter()
             collect(searchOffline(key), true); markResponded(); group.leave()
         }
+        if hasClassic {
+            group.enter()
+            let items = ClassicCatalogService.shared.search(key)
+            collect(items, !items.isEmpty)
+            if !items.isEmpty { markResponded() }
+            group.leave()
+        }
         if hasZijin {
             group.enter()
             ZijinGujiService.shared.search(key) { items in
@@ -125,12 +135,23 @@ final class NetworkBookService {
                 group.leave()
             }
         }
+        if hasShidian {
+            group.enter()
+            let items = ShidianGujiService.shared.search(key)
+            collect(items, !items.isEmpty)
+            if !items.isEmpty { markResponded() }
+            group.leave()
+        }
 
         group.notify(queue: .global()) {
-            let merged = hits.unique { "\($0.title)|\($0.author)|\($0.bookUrl)" }
+            // 只保留正规文学 / 古籍，剔除网络小说结果；公版古籍通道优先展示
+            var merged = ContentFilter.rank(hits.unique { "\($0.title)|\($0.author)|\($0.bookUrl)" }
+                .filter { !ContentFilter.isFictionHit($0) })
+            // 没有任何可读结果时，至少给出识典古籍官方站内检索直达入口
+            if hasShidian, merged.isEmpty { merged.append(ShidianGujiService.shared.fallbackHit(key)) }
             let msg = merged.isEmpty
-                ? "未找到《\(key)》：尝试 \(attempted) 个通道，\(responded) 个返回内容，\(channels) 个有结果。可换书名、刷新订阅或检查网络"
-                : "聚合 \(attempted) 个通道（\(responded) 个响应），找到 \(merged.count) 个结果"
+                ? "未找到《\(key)》：尝试 \(attempted) 个通道，\(responded) 个返回内容，\(channels) 个有结果。内置典籍含《千字文》《黄帝内经》《论语》等，可换简繁写法再试"
+                : "聚合 \(attempted) 个通道（\(responded) 个响应），找到 \(merged.count) 条正规典籍结果（网络小说已过滤；带「网页阅读」的条目跳转识典古籍官方站）"
             DispatchQueue.main.async { completion(merged, msg) }
         }
     }
@@ -258,6 +279,10 @@ final class NetworkBookService {
             ZijinGujiService.shared.catalog(hit: hit, bookId: bookId, completion: completion)
             return
         }
+        if hit.sourceId == ClassicCatalogService.sourceId {
+            ClassicCatalogService.shared.catalog(hit: hit, bookId: bookId, completion: completion)
+            return
+        }
         guard let source = sources.first(where: { $0.id == hit.sourceId }) else {
             completion([Chapter(id: Chapter.pid(bookId, 0), bookId: bookId, index: 0, title: "正文", url: hit.bookUrl)])
             return
@@ -337,6 +362,12 @@ final class NetworkBookService {
         if chapter.url.hasPrefix("zijin-content://") {
             ZijinGujiService.shared.content(chapter: chapter) { texts in
                 completion(make(texts.isEmpty ? ["本章正文暂不可用，请稍后重试。"] : texts))
+            }
+            return
+        }
+        if chapter.url.hasPrefix("classic://") {
+            ClassicCatalogService.shared.content(chapter: chapter) { texts in
+                completion(make(texts.isEmpty ? ["本章正文暂不可用，请稍后重试或切换书源。"] : texts))
             }
             return
         }

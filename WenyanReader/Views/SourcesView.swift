@@ -59,7 +59,17 @@ struct SourcesView: View {
                         .swipeActions { Button(role: .destructive) { store.removeSource(s.id) } label: { Label("删除", systemImage: "trash") } }
                     }
                 }
-                Section(footer: Text("仅支持声明式规则子集（CSS / XPath / JSONPath / 正则替换），不执行任何 JS；书源与内容仅供个人学习阅读。首次启动会自动联网拉取内置公开订阅。")) {
+                Section(header: Text("官方古籍平台通道")) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("识典古籍 · 官方网页阅读").font(.subheadline)
+                        Text("已内置 \(ShidianGujiService.shared.indexCount) 条公开搜索索引（含 \(ShidianGujiService.shared.bookCount) 部书名）。站内 5 万余部古籍的正文受整理版权与 robots 规则保护，不批量抓取；在 App 内搜到后一键跳转官方网页阅读。")
+                            .font(.caption2).foregroundColor(.secondary)
+                        Button {
+                            if let url = URL(string: ShidianGujiService.officialURL) { UIApplication.shared.open(url) }
+                        } label: { Label("打开识典古籍官网", systemImage: "safari") }
+                    }.padding(.vertical, 2)
+                }
+                Section(footer: Text("仅支持声明式规则子集（CSS / XPath / JSONPath / 正则替换），不执行任何 JS；书源与内容仅供个人学习阅读。默认启用内置公版古籍通道，网络小说订阅与小说类结果已按偏好过滤。")) {
                     EmptyView()
                 }
             }

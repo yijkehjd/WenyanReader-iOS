@@ -13,25 +13,20 @@ enum BuiltinSources {
     static let wikisourceId = "builtin-wikisource"
     static let offlineId = "builtin-offline"
 
-    /// 公开书源订阅地址（含 CDN 镜像 / 备用站点）
-    /// yck-novel 与 lifves v2 为 Legado 新版规则，lifves v1 为老式扁平规则，解析器均兼容
-    static let subscriptions: [String] = [
-        "https://liufuyou.github.io/read/sources/yck-novel.json",
-        "https://www.lifves.com/api/v2/booksource/list",
-        "https://www.lifves.com/api/v1/booksource/list",
-        "https://lifves.com/api/v2/booksource/list",
-        "https://cdn.jsdelivr.net/gh/tickmao/Novel@master/sources/legado/full.json",
-        "https://fastly.jsdelivr.net/gh/tickmao/Novel@master/sources/legado/full.json",
-        "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/full.json",
-        "https://legado.aoaostar.com/sources/71e56d4f.json",
-        "https://legado.aoaostar.com/sources/b778fe6b.json",
-        "https://cdn.jsdelivr.net/gh/yeyulingfeng01/yuedu.github.io/yeudu3.0-202005.json",
-        "https://www.yckceo.com/yuedu/shuyuans/json/id/640.json"
-    ]
+    /// 内置订阅：已按用户要求移除全部网络小说站订阅（yck-novel / lifves / yuedu / aoaostar 等）。
+    /// 默认只使用下方内置公版古籍通道；用户仍可在「书源」页自行添加合规订阅，
+    /// 但小说类站点与小说类搜索结果会被 ContentFilter 自动剔除。
+    static let subscriptions: [String] = []
 
     /// 无网络订阅可用时的声明式兜底源（不含脚本）
     static func fallbackSources() -> [BookSource] {
         [
+            BookSource(id: ClassicCatalogService.sourceId, name: ClassicCatalogService.sourceName,
+                       url: "https://cdn.jsdelivr.net/gh/hanzhaodeng/chinese-ancient-text",
+                       group: "内置·公版", enabled: true, searchUrl: "classic-catalog",
+                       searchList: "", searchName: "", tocList: "", tocName: "",
+                       contentRule: "", headers: [:], healthy: true,
+                       lastCheck: Date().timeIntervalSince1970),
             BookSource(id: wikisourceId, name: "维基文库·公版古籍", url: "https://zh.wikisource.org",
                        group: "内置·公版", enabled: true, searchUrl: "wikisource-api",
                        searchList: "$.query.search[*]", searchName: "$.title",
@@ -47,6 +42,12 @@ enum BuiltinSources {
                        lastCheck: Date().timeIntervalSince1970),
             BookSource(id: offlineId, name: "公版古籍·离线书库", url: "local://public-domain",
                        group: "内置·公版", enabled: true, searchUrl: "offline-catalog",
+                       searchList: "", searchName: "", tocList: "", tocName: "",
+                       contentRule: "", headers: [:], healthy: true,
+                       lastCheck: Date().timeIntervalSince1970),
+            BookSource(id: ShidianGujiService.sourceId, name: ShidianGujiService.sourceName,
+                       url: "https://www.shidianguji.com",
+                       group: "内置·官方网页通道", enabled: true, searchUrl: "shidian-index",
                        searchList: "", searchName: "", tocList: "", tocName: "",
                        contentRule: "", headers: [:], healthy: true,
                        lastCheck: Date().timeIntervalSince1970)

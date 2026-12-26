@@ -8,6 +8,10 @@ struct BookshelfView: View {
     @State private var readerBook: Book?
     @State private var readerChapter = 0
     @State private var navigateReader = false
+    // 批量管理（多选 / 全选 / 批量移出书架）
+    @State private var selectionMode = false
+    @State private var selected: Set<String> = []
+    @State private var showDeleteConfirm = false
 
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 16)]
 
@@ -39,16 +43,49 @@ struct BookshelfView: View {
                     ScrollView {
                         LazyVGrid(columns: columns, spacing: 18) {
                             ForEach(store.books) { book in
-                                NavigationLink(destination: ReaderView(book: book)) {
-                                    BookCell(book: book)
-                                }.buttonStyle(.plain)
-                                .contextMenu {
-                                    Button(role: .destructive) { store.removeBook(book.id) } label: {
-                                        Label("移出书架", systemImage: "trash")
+                                if selectionMode {
+                                    Button {
+                                        if selected.contains(book.id) { selected.remove(book.id) }
+                                        else { selected.insert(book.id) }
+                                    } label: {
+                                        ZStack(alignment: .topTrailing) {
+                                            BookCell(book: book)
+                                            Image(systemName: selected.contains(book.id) ? "checkmark.circle.fill" : "circle")
+                                                .font(.title3)
+                                                .foregroundColor(selected.contains(book.id) ? .accentColor : .secondary)
+                                                .background(Circle().fill(Color(uiColor: .systemBackground)).opacity(0.85))
+                                                .padding(4)
+                                        }
+                                        .opacity(selected.contains(book.id) ? 1.0 : 0.82)
+                                    }.buttonStyle(.plain)
+                                } else {
+                                    NavigationLink(destination: ReaderView(book: book)) {
+                                        BookCell(book: book)
+                                    }.buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button(role: .destructive) { store.removeBook(book.id) } label: {
+                                            Label("移出书架", systemImage: "trash")
+                                        }
+                                        Button { selectionMode = true; selected = [book.id] } label: {
+                                            Label("批量管理", systemImage: "checkmark.circle")
+                                        }
                                     }
                                 }
                             }
                         }.padding()
+                    }
+                    if selectionMode {
+                        HStack(spacing: 10) {
+                            Text("已选 \(selected.count) 本").font(.caption).foregroundColor(.secondary)
+                            Spacer()
+                            Button("全选") { selected = Set(store.books.map { $0.id }) }
+                                .font(.caption).disabled(selected.count == store.books.count)
+                            Button("移出书架") { showDeleteConfirm = true }
+                                .buttonStyle(.borderedProminent).tint(.red)
+                                .disabled(selected.isEmpty)
+                        }
+                        .padding(.horizontal).padding(.vertical, 8)
+                        .background(Color(uiColor: .secondarySystemBackground))
                     }
                 }
             }
@@ -56,15 +93,31 @@ struct BookshelfView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 14) {
-                        Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
-                        Button { showMarks = true } label: { Image(systemName: "bookmark") }
-                        Button { showAdd = true } label: { Image(systemName: "plus") }
+                        if !selectionMode {
+                            Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
+                            Button { showMarks = true } label: { Image(systemName: "bookmark") }
+                            Button { showAdd = true } label: { Image(systemName: "plus") }
+                        }
+                        Button {
+                            if selectionMode { selectionMode = false; selected = [] }
+                            else { selectionMode = true; selected = [] }
+                        } label: { Text(selectionMode ? "完成" : "编辑").font(.subheadline) }
                     }
                 }
                 ToolbarItem(placement: .navigationBarLeading) {
                     Text("\(store.books.count) 本 · \(store.sources.filter { $0.enabled }.count) 源")
                         .font(.caption).foregroundColor(.secondary)
                 }
+            }
+            .alert("移出书架", isPresented: $showDeleteConfirm) {
+                Button("取消", role: .cancel) { }
+                Button("移出 \(selected.count) 本", role: .destructive) {
+                    store.removeBooks(selected)
+                    selected = []
+                    selectionMode = false
+                }
+            } message: {
+                Text("将连同本地缓存的目录、正文、译文、进度与书签一并移除，此操作不可撤销。")
             }
             .sheet(isPresented: $showAdd) { AddBookView() }
             .sheet(isPresented: $showMarks) { AllMarksView { jump($0, $1) } }

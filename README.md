@@ -26,33 +26,48 @@ WenyanReader/
   Models/    Models.swift, Settings.swift
   Store/     Database.swift, LibraryStore.swift
   Sources/   RuleEngine.swift, BuiltinSources.swift, BookSourceManager.swift, NetworkBookService.swift,
-             ZijinGujiService.swift
+             ClassicCatalogService.swift, ShidianGujiService.swift, ZijinGujiService.swift, ContentFilter.swift
   Import/    MiniZIP.swift, LocalImporter.swift
-  Translate/ TranslationEngines.swift, GuwenPreprocessor.swift, ChineseConverter.swift
-  Speech/    TTSEngines.swift, SpeechPlayer.swift
+  Translate/ TranslationEngines.swift, LocalTranslationEngine.swift, GuwenPreprocessor.swift, ChineseConverter.swift
+  Speech/    TTSEngines.swift, OpenSourceTTSEngine.swift, SpeechPlayer.swift
   Views/     BookshelfView.swift, AddBookView.swift, ReaderView.swift, SourcesView.swift, SettingsView.swift
-  Resources/ Assets.xcassets（AppIcon，「文言」文字 LOGO）、AppIcon*.png
+  Resources/ Assets.xcassets（AppIcon，「文言」文字 LOGO）、AppIcon*.png、
+             ClassicCatalog.json（62 部公版古籍目录）、ShidianIndex.json（识典古籍公开索引）、
+             Bitext.json（3117 组 CC0 古译今对照）
 ```
 
 ## 功能实现要点
 
 | 需求 | 实现 |
 |---|---|
-| 自动获取书源 | 首启并行拉取 11 个内置公开订阅（含 yck-novel、lifves v2/v1、jsDelivr / fastly / raw 镜像），去重、过滤含脚本高风险源、探活标记失效源、最多保留 360 个；自定义订阅可在书源页添加 |
-| 内置订阅 | `liufuyou.github.io/read/sources/yck-novel.json`、`lifves.com/api/v2/booksource/list`、`lifves.com/api/v1/booksource/list`（+ 无 www 备用）；覆盖安装旧版会在缺失内置馆藏时自动补拉，并保留用户启停状态 |
-| 书名直搜 | 聚合 14 个已启用书源 + 子衿公版馆藏 + 维基文库公版 API + 公版离线书库通道，点选后自动抓目录与正文；搜索结果含通道诊断 |
+| 只留正规古籍 | 已移除全部网络小说订阅（yck-novel / lifves / yuedu / aoaostar 等）；`ContentFilter` 自动剔除小说站点书源与小说类搜索结果，历史遗留源一次性清理；用户仍可自行添加合规订阅 |
+| 内置主力书源 | `中华古籍·公版精校`：62 部经史子集 / 蒙学 / 医籍（含《千字文》《黄帝内经》《论语》《史记》《文心雕龙》《伤寒论》等），来自开源公版精校仓库 `hanzhaodeng/chinese-ancient-text`，目录内置、正文按需多 CDN 镜像获取，支持逐段译文与朗读 |
+| 识典古籍通道 | 内置站点公开 sitemap 搜索索引 2872 条（635 部书名 + 相关词条）；App 内搜到后一键跳转官方网页阅读（含图文对照、繁简、译文、听书）。**不抓取、不打包其正文**，理由见下方「关于识典古籍」 |
+| 其他通道 | 子衿公版馆藏 240 部（多 CDN 镜像，逐书 `content.json`，保留版本/许可/署名）+ 维基文库公版 API + 公版离线书库；书名直搜聚合全部通道，简繁双向匹配，结果按「可读公版优先、网页通道最后」排序 |
 | 声明式规则 | 仅 CSS / XPath / JSONPath 子集、Legado 默认规则（`class.`/`tag.`/`@` 层级/`.N` 索引/`##` 正则）、正则替换；兼容新版字符串化规则组与老式扁平字段 + `searchKey` 占位符；`RuleSafety` 过滤 `<js>`、`@js:`、`eval(` 等脚本源 |
 | 本地导入 | TXT（UTF-8 / GB18030 自动识别）+ EPUB（纯 Swift MiniZIP + DEFLATE，解析 container.xml / OPF spine），章节与段落切分 |
-| 逐段译文 | 每本书独立开关，原文上/译文下常驻显示；古文预处理（断句、通假/多音字提示）；免费匿名通道 Kilo Gateway → Pollinations（多通道兜底、超时/限流重试）→ SQLite 缓存（同段只请求一次）；全失败时本地规则兜底 |
-| 朗读 | 可插拔引擎：Edge 神经语音（Sec-MS-GEC v2 + WebSocket + SSML `mstts:express-as`/`prosody`/`break`/`emphasis`）→ Pollinations 免费音频 → iOS 系统语音；上下文情感判定（舒缓/激昂/沉郁/悲怆）注入语调与停顿；原文/译文/先原后译三种模式；后台音频、语速、连续听书 |
-| 升级口 | 设置页可配置翻译与 TTS 的 API Key / Base URL / 模型名 / 音色 ID，热切换 OpenAI 兼容翻译与 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等情感 TTS，无需重新编译 |
+| 逐段译文 | **本机即时出译文**：内置 CC0 古译今对照库（NiuTrans Classical-Modern 双语语料节选 3117 组句子级权威译文）+ 文言虚词/句式规则意译，零网络零 Key，永不出现「一直正在翻译」；在线匿名通道 / 自定义大模型随后异步精译增强并写 SQLite 缓存，失败静默保留本机译文；阅读页区分「本机即时 / 在线精译」并支持重试 |
+| 朗读 | 可插拔引擎：开源中文音色（Kokoro-82M-v1.1-zh / Apache-2.0、MeloTTS / MIT 的免 Key 公开推理端点）→ Edge 神经语音（Sec-MS-GEC v2 + WebSocket + SSML `mstts:express-as`/`prosody`/`break`/`emphasis`）→ Pollinations 免费音频 → iOS 高质量中文系统语音（自动挑增强音色、逐句韵律起伏与情感停顿）；上下文情感判定注入语调与停顿；三种朗读模式、后台音频、语速、连续听书 |
+| 升级口 | 设置页可配置翻译与 TTS 的 API Key / Base URL / 模型名 / 音色 ID 与开源音色选择，热切换 OpenAI 兼容翻译与 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等情感 TTS，无需重新编译 |
 | 密钥安全 | 用户 Key 仅保存在设备本地 UserDefaults，不进入仓库、日志与构建产物 |
-| 阅读体验 | 书架、SQLite 进度记忆、章节目录、字号与 5 套背景主题（含宣白朱栏）、右起竖排阅读、简繁显示切换、朱丝版框界栏、书签/读书笔记、本地全文检索（书架全局 + 单书） |
-| 子衿公版馆藏 | 借鉴 [zijin-guji-reader](https://github.com/jingweipro/zijin-guji-reader) 的开放数据思路，内置「子衿古籍·公版馆藏」通道：引用 `zijin-guji-data` 的 240 部公版书目（多 CDN 镜像），按需联网读取逐书 `content.json` 正文，搜索结果显示版本/许可/署名，**不打包古籍内容进 IPA** |
+| 阅读体验 | 书架（支持编辑多选 / 全选 / 批量移出书架）、SQLite 进度记忆、章节目录、字号与 5 套背景主题（含宣白朱栏）、右起竖排阅读、简繁显示切换、朱丝版框界栏、书签/读书笔记、全文检索 |
 | App 图标 | 宣纸底 + 墨线版框 + 朱红方印 + 楷体竖排「文言」二字，1024 PNG 编译进 Assets.car，同时提供 bundle 根图标与 `CFBundleIcons` |
+
+## 关于识典古籍：为什么不能把书全部内置
+
+`https://www.shidianguji.com` 是北大—字节跳动数字人文开放实验室的公益古籍平台，已整理 5 万部以上古籍。经实测与调研：
+
+1. `robots.txt` 对 `User-agent: *` 为 `Disallow: /`，只向搜索引擎开放 sitemap；
+2. 站点为纯前端 SPA，所有页面返回同一 HTML 壳，正文由带风控签名的私有 `/api/ancientlib/*` 接口下发，**没有公开 API 或批量下载渠道**；
+3. 原文虽多为公版，但 OCR 识别、自动标点、校勘、文白翻译、图文对照等**整理层成果受著作权保护**，批量抓取再分发既不合规，也违背本项目「零账号零费用、不内置盗版内容」的约束；
+4. 5 万余部正文的体积远超 IPA 可承载范围。
+
+因此采用**官方公开索引 + 官方网页直达**的替代方案：内置 `sitemap/search/index1.xml` 的 2868 条搜索落地页词条（书名候选 + 常用典籍补充 = 2872 条，其中 635 条书名），仅保存书名/词条与跳转链接，不含任何正文；App 内搜索命中后跳转识典古籍官方页面阅读，并在书源页提供官网入口。这样既能在 App 内查到这些书，又尊重站点规则与整理者权益。
+
+真正「可在 App 内离线读、逐段译文、朗读」的部分，由 62 部公版精校古籍 + 子衿公版馆藏 + 维基文库 + 本地 TXT/EPUB 导入承担。
 
 ## 合规与边界
 
-- 不内置任何盗版内容：离线兜底书库为公有领域古籍，仅用于断网演示；子衿馆藏按逐书许可（CC0 / CC BY-SA 4.0 / MIT 等）引用并保留来源与署名；书源与内容仅供个人学习阅读。
+- 不内置任何盗版内容：内置正文均来自公有领域 / 明确开源许可（CC0、CC BY-SA 4.0、MIT、Apache-2.0）的数据集，保留来源与署名；识典古籍仅做网页跳转；书源与内容仅供个人学习阅读。
 - 巨魔不是完整越狱：不支持 APNs 推送、App Store 上架、launchd 守护进程。
-- 免费公共接口无 SLA：翻译/朗读均有失败降级与离线兜底，可在设置页填入自有 Key 提升稳定性。
+- 免费公共接口无 SLA：开源 TTS 演示端点可能休眠，翻译在线通道可能限流；均已做快速降级与离线兜底，可在设置页填入自有 Key 提升稳定性。

@@ -121,14 +121,25 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
                 p.play()
             } catch { next() }
         case .system(let text, let r, let pitch, let pause):
-            // 按句拆分逐句合成，模拟语调起伏与情感停顿
+            // 系统兜底也优先使用高质量增强中文音色，并做逐句韵律起伏与情感停顿
             let sentences = GuwenPreprocessor.splitSentencesPublic(text)
+            let voice = SystemVoice.best()
             for (i, s) in sentences.enumerated() {
                 let u = AVSpeechUtterance(string: s)
-                u.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-                u.rate = Float(AVSpeechUtteranceDefaultSpeechRate) * Float(r)
-                u.pitchMultiplier = Float(pitch + (i % 2 == 0 ? 0.03 : -0.02))
-                u.postUtteranceDelay = i == sentences.count - 1 ? pause : pause * 0.4
+                u.voice = voice
+                let tail = s.last
+                let exclaim = tail == "？" || tail == "！"
+                // 固定韵律曲线（等价于轻微正弦起伏，避免依赖平台数学符号）
+                let curve: [Double] = [0.0, 0.030, 0.021, -0.006, -0.028, -0.024, 0.004, 0.027]
+                let wave = curve[i % curve.count]
+                let rate = Float(AVSpeechUtteranceDefaultSpeechRate) * Float(r) * (exclaim ? 1.05 : 1.0)
+                u.rate = min(AVSpeechUtteranceMaximumSpeechRate,
+                             max(AVSpeechUtteranceMinimumSpeechRate, rate))
+                u.pitchMultiplier = Float(max(0.5, min(2.0, pitch + wave + (exclaim ? 0.07 : 0))))
+                u.preUtteranceDelay = i == 0 ? 0.02 : 0.03
+                let inner = s.hasSuffix("，") || s.hasSuffix("、")
+                u.postUtteranceDelay = i == sentences.count - 1 ? pause
+                    : (inner ? pause * 0.32 : pause * 0.68)
                 u.volume = 1.0
                 synthesizer.speak(u)
             }
@@ -146,6 +157,27 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.12) {
             if !synthesizer.isSpeaking { DispatchQueue.main.async { self.next() } }
         }
+    }
+}
+
+/// 挑选设备上质量最好的中文系统语音：优先「增强 /  premium」音色，其次普通话，最后语言兜底
+enum SystemVoice {
+    static func best() -> AVSpeechSynthesisVoice? {
+        let voices = AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language.hasPrefix("zh") }
+        let preferred = ["zh-CN", "zh-Hans", "zh_TW", "zh-Hant"]
+        func quality(_ v: AVSpeechSynthesisVoice) -> Int {
+            var score = 0
+            // 增强音色优于默认合成音色
+            if v.quality == .enhanced { score += 100 }
+            if let i = preferred.firstIndex(where: { v.language.hasPrefix($0) }) { score += 30 - i }
+            let n = v.name.lowercased()
+            if n.contains("tingting") || n.contains("ting-ting") { score += 12 }
+            if n.contains("enhanced") || n.contains("premium") || n.contains("siri") { score += 20 }
+            return score
+        }
+        return voices.max { quality($0) < quality($1) }
+            ?? AVSpeechSynthesisVoice(language: "zh-CN")
     }
 }
 

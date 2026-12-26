@@ -41,7 +41,10 @@ struct AddBookView: View {
                                         }
                                     }
                                     Spacer()
-                                    if addingId == hit.id { ProgressView() }
+                                    if hit.sourceId == ShidianGujiService.sourceId {
+                                        Text("网页阅读").font(.caption2).foregroundColor(.accentColor)
+                                        Image(systemName: "safari")
+                                    } else if addingId == hit.id { ProgressView() }
                                     else { Image(systemName: "plus.circle") }
                                 }
                             }
@@ -94,6 +97,16 @@ struct AddBookView: View {
     }
 
     private func add(_ hit: SearchHit) {
+        // 识典古籍为官方网页通道：尊重站点 robots 与整理成果版权，只跳转不抓取正文
+        if hit.sourceId == ShidianGujiService.sourceId {
+            if let url = URL(string: hit.bookUrl), UIApplication.shared.canOpenURL(url) {
+                UIApplication.shared.open(url)
+                message = "已在浏览器打开识典古籍官方页面：《\(hit.title)》"
+            } else {
+                message = "无法打开识典古籍网页，请检查网络"
+            }
+            return
+        }
         addingId = hit.id
         NetworkBookService.shared.fetchBook(hit: hit, sources: store.sources) { book, chapters in
             let b = store.addBook(book, chapters: chapters)

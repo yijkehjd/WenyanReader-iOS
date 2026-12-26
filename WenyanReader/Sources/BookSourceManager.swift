@@ -51,8 +51,8 @@ final class BookSourceManager {
             self.probe(list) { checked in
                 let enabled = checked.filter { $0.enabled && $0.healthy }.count
                 let msg = success > 0
-                    ? "已联网获取 \(success) 个订阅，去重后 \(checked.count - builtin.count) 个书源，可用 \(enabled) 个（含内置公版通道）"
-                    : "订阅暂不可达，已启用内置公版通道与离线兜底，可稍后刷新订阅"
+                    ? "已联网获取 \(success) 个自定义订阅，去重后 \(checked.count - builtin.count) 个合规声明式源，可用 \(enabled) 个（默认使用内置公版古籍通道）"
+                    : "已启用内置公版通道：\(ClassicCatalogService.shared.catalogCount) 部精校古籍 + 子衿公版馆藏 + 维基文库 + 离线书库；网络小说订阅已按偏好移除"
                 completion(checked, msg)
             }
         }

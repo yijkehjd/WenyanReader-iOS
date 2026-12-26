@@ -14,3 +14,9 @@ xcuserdata/
 *.mobileprovision
 *secret*
 .env
+
+# 本地临时数据 / 工作台产物（不进仓库）
+.tmp/
+.workbuddy/
+*.miora
+WenyanReader-iOS-source.zip

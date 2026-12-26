@@ -27,6 +27,9 @@ final class AppSettings: ObservableObject {
     @Published var speechMode: Int
     @Published var speechRate: Double
     @Published var edgeVoice: String
+    // 开源中文语音（Kokoro / MeloTTS 公开音色）
+    @Published var openTTSEnabled: Bool
+    @Published var openVoice: String
     // 借鉴子衿古籍阅读器：竖排、简繁、版框界栏
     @Published var verticalReading: Bool
     @Published var scriptMode: Int       // 0 原貌 / 1 简体 / 2 繁体
@@ -48,6 +51,8 @@ final class AppSettings: ObservableObject {
         speechMode = d.object(forKey: "speech_mode") as? Int ?? 0
         speechRate = d.object(forKey: "speech_rate") as? Double ?? 1.0
         edgeVoice = d.string(forKey: "edge_voice") ?? "zh-CN-XiaoxiaoNeural"
+        openTTSEnabled = d.object(forKey: "open_tts_enabled") as? Bool ?? true
+        openVoice = d.string(forKey: "open_voice") ?? "zf_001"
         verticalReading = d.object(forKey: "vertical_reading") as? Bool ?? false
         scriptMode = d.object(forKey: "script_mode") as? Int ?? 0
         showFrame = d.object(forKey: "show_frame") as? Bool ?? false
@@ -69,6 +74,8 @@ final class AppSettings: ObservableObject {
         d.set(speechMode, forKey: "speech_mode")
         d.set(speechRate, forKey: "speech_rate")
         d.set(edgeVoice, forKey: "edge_voice")
+        d.set(openTTSEnabled, forKey: "open_tts_enabled")
+        d.set(openVoice, forKey: "open_voice")
         d.set(verticalReading, forKey: "vertical_reading")
         d.set(scriptMode, forKey: "script_mode")
         d.set(showFrame, forKey: "show_frame")

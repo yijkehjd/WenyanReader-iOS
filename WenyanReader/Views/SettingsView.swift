@@ -11,7 +11,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("翻译引擎"), footer: Text("默认走免注册、免 Key 的匿名免费模型通道（Kilo Gateway / Pollinations Classic），多通道自动兜底、超时与限流重试；全部失败时本地规则兜底。填入 Key 即切换到更稳定的大模型。")) {
+                Section(header: Text("翻译引擎"), footer: Text("默认本机即时出译文：内置 CC0 古译今对照库（权威句子级译例）+ 文言虚词句式规则，零网络零 Key 永不转圈；随后在线匿名通道异步精译增强，失败静默保留本机译文。填入 Key 可切换自定义大模型精译。")) {
                     Picker("引擎", selection: $settings.translationMode) {
                         Text("免费匿名通道").tag("free")
                         Text("自定义 OpenAI 兼容").tag("custom")
@@ -23,7 +23,16 @@ struct SettingsView: View {
                     }
                 }
 
-                Section(header: Text("朗读引擎"), footer: Text("默认 Edge 神经语音 + SSML 情感/停顿/重音/语调控制，断网或失败回退 iOS 系统语音合成。填入 Key 可无缝切换 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等第一梯队情感 TTS，无需重新编译 IPA。")) {
+                Section(header: Text("开源中文语音"), footer: Text("内置开源中文音色（Kokoro-82M-v1.1-zh / Apache-2.0、MeloTTS / MIT）的免 Key 公开推理通道。演示服务休眠或超时会自动快速降级到 Edge 神经语音与 iOS 系统增强音色，不影响朗读。")) {
+                    Toggle("优先使用开源中文音色", isOn: $settings.openTTSEnabled)
+                    Picker("开源音色", selection: $settings.openVoice) {
+                        ForEach(OpenSourceVoices.all, id: \.id) { v in
+                            Text("\(v.name) · \(v.detail)").tag(v.id)
+                        }
+                    }.disabled(!settings.openTTSEnabled)
+                }
+
+                Section(header: Text("朗读引擎"), footer: Text("优先开源中文音色，其次 Edge 神经语音 + SSML 情感/停顿/重音/语调控制，断网或失败回退 iOS 系统高质量中文语音（逐句韵律起伏与情感停顿）。填入 Key 可无缝切换 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等第一梯队情感 TTS，无需重新编译 IPA。")) {
                     Picker("引擎", selection: $settings.ttsMode) {
                         Text("Edge 神经语音（免费）").tag("edge")
                         Text("自定义情感 TTS").tag("custom")

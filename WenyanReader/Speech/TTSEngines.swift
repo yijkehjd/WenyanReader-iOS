@@ -237,6 +237,8 @@ final class TTSService {
         let s = AppSettings.shared
         var list: [TTSEngine] = []
         if s.ttsMode == "custom" && s.customTTSReady { list.append(CustomHTTPTTSEngine.shared) }
+        // 内置开源中文音色优先；服务不可用时自动快速降级
+        if s.openTTSEnabled { list.append(OpenSourceTTSEngine.shared) }
         if s.ttsMode != "custom" || !s.customTTSReady {
             list.append(EdgeTTSEngine.shared)
             list.append(PollinationsAudioTTSEngine.shared)

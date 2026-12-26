@@ -107,13 +107,21 @@ extension Database {
               String(b.lastParagraph), String(b.addedAt)])
     }
 
-    func deleteBook(_ id: String) {
-        exec("DELETE FROM books WHERE id=?", [id])
-        exec("DELETE FROM chapters WHERE bookId=?", [id])
-        exec("DELETE FROM paragraphs WHERE bookId=?", [id])
-        exec("DELETE FROM translations WHERE bookId=?", [id])
-        exec("DELETE FROM progress WHERE bookId=?", [id])
-        exec("DELETE FROM marks WHERE bookId=?", [id])
+    func deleteBook(_ id: String) { deleteBooks([id]) }
+
+    /// 批量删除（书架多选删除），单次事务内完成
+    func deleteBooks(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        exec("BEGIN TRANSACTION")
+        for id in ids {
+            exec("DELETE FROM books WHERE id=?", [id])
+            exec("DELETE FROM chapters WHERE bookId=?", [id])
+            exec("DELETE FROM paragraphs WHERE bookId=?", [id])
+            exec("DELETE FROM translations WHERE bookId=?", [id])
+            exec("DELETE FROM progress WHERE bookId=?", [id])
+            exec("DELETE FROM marks WHERE bookId=?", [id])
+        }
+        exec("COMMIT")
     }
 
     func chapters(_ bookId: String) -> [Chapter] {
