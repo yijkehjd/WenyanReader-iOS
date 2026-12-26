@@ -45,6 +45,27 @@ enum HTTPClient {
         req.httpBody = data
         URLSession.shared.dataTask(with: req) { d, r, _ in completion(d, r as? HTTPURLResponse) }.resume()
     }
+
+    /// Legado 书源 ",{...}" 中的表单 POST 搜索
+    static func postForm(_ urlString: String, body: String, headers: [String: String] = [:],
+                         timeout: TimeInterval = 12, completion: @escaping (String?) -> Void) {
+        guard let url = URL(string: urlString), url.scheme == "http" || url.scheme == "https" else {
+            completion(nil); return
+        }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 WenyanReader/1.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        req.httpBody = body.data(using: .utf8)
+        URLSession.shared.dataTask(with: req) { d, r, _ in
+            guard let d = d, let resp = r as? HTTPURLResponse, (200...299).contains(resp.statusCode) else {
+                completion(nil); return
+            }
+            completion(decode(d))
+        }.resume()
+    }
 }
 
 /// 书名直搜 / 目录 / 正文：聚合多个可用书源，内置公版通道在「没有任何书源」时也可用
@@ -58,46 +79,80 @@ final class NetworkBookService {
     func search(keyword: String, sources: [BookSource], completion: @escaping ([SearchHit], String) -> Void) {
         let key = keyword.trimmed
         guard key.nonEmpty else { completion([], "请输入书名"); return }
-        let enabled = sources.filter { $0.enabled && $0.healthy }
-        let legado = enabled.filter { !$0.id.hasPrefix("builtin-") }.prefix(6)
+        // 探活结果不参与搜索过滤，避免国内站点 4 秒超时被误判为失效
+        let enabled = sources.filter { $0.enabled }
+        let legado = Array(enabled.filter { !$0.id.hasPrefix("builtin-") }.prefix(8))
         let group = DispatchGroup()
         let lock = NSLock()
         var hits: [SearchHit] = []
         var channels = 0
+        var responded = 0
 
         func collect(_ items: [SearchHit], _ ok: Bool) {
             lock.lock(); hits.append(contentsOf: items); if ok { channels += 1 }; lock.unlock()
         }
+        func markResponded() { lock.lock(); responded += 1; lock.unlock() }
+
+        let hasWiki = enabled.contains(where: { $0.id == BuiltinSources.wikisourceId })
+        let hasOffline = enabled.contains(where: { $0.id == BuiltinSources.offlineId })
+        let attempted = legado.count + (hasWiki ? 1 : 0) + (hasOffline ? 1 : 0)
 
         for s in legado {
             group.enter()
-            searchInSource(key, source: s) { items in collect(items, !items.isEmpty); group.leave() }
+            searchInSource(key, source: s) { items, ok in
+                collect(items, !items.isEmpty); if ok { markResponded() }; group.leave()
+            }
         }
-        if enabled.contains(where: { $0.id == BuiltinSources.wikisourceId }) {
+        if hasWiki {
             group.enter()
-            searchWikisource(key) { items in collect(items, !items.isEmpty); group.leave() }
+            searchWikisource(key) { items in
+                collect(items, !items.isEmpty); if !items.isEmpty { markResponded() }; group.leave()
+            }
         }
-        if enabled.contains(where: { $0.id == BuiltinSources.offlineId }) {
+        if hasOffline {
             group.enter()
-            collect(searchOffline(key), true); group.leave()
+            collect(searchOffline(key), true); markResponded(); group.leave()
         }
 
         group.notify(queue: .global()) {
             let merged = hits.unique { "\($0.title)|\($0.author)|\($0.bookUrl)" }
-            let msg = merged.isEmpty ? "未找到《\(key)》，可换一个书名或稍后重试" : "聚合 \(channels) 个通道，找到 \(merged.count) 个结果"
+            let msg = merged.isEmpty
+                ? "未找到《\(key)》：尝试 \(attempted) 个通道，\(responded) 个返回内容，\(channels) 个有结果。可换书名、刷新订阅或检查网络"
+                : "聚合 \(attempted) 个通道（\(responded) 个响应），找到 \(merged.count) 个结果"
             DispatchQueue.main.async { completion(merged, msg) }
         }
     }
 
-    private func searchInSource(_ key: String, source: BookSource, completion: @escaping ([SearchHit]) -> Void) {
+    private func searchInSource(_ key: String, source: BookSource, completion: @escaping ([SearchHit], Bool) -> Void) {
         let encoded = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
-        var url = RuleEngine.fillTemplate(source.searchUrl, values: ["key": encoded, "keyword": encoded, "searchKey": encoded, "k": encoded])
-        // Legado 的 ",{...}" 后缀是请求配置，声明式子集只取 URL 部分，绝不执行脚本
-        if let comma = url.range(of: ",{") { url = String(url[..<comma.lowerBound]) }
-        HTTPClient.text(url, headers: source.headers, timeout: 9) { [weak self] body in
-            guard let self = self, let body = body else { completion([]); return }
-            let items = self.rule.fragments(body, selector: source.searchList.isEmpty ? "body" : source.searchList)
-            let fragments = items.isEmpty ? self.rule.apply(source.searchList, content: body) : items
+        let raw = source.searchUrl
+        var template = raw
+        var cfg: [String: Any] = [:]
+        // Legado 的 ",{...}" 后缀是请求配置（method/body/charset），声明式子集只取这些字段，绝不执行脚本
+        if let comma = raw.range(of: ",{") {
+            template = String(raw[..<comma.lowerBound])
+            let cfgText = "{" + String(raw[comma.upperBound...])
+            if let d = cfgText.data(using: .utf8),
+               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { cfg = o }
+        }
+        let values: [String: String] = ["key": encoded, "keyword": encoded, "searchKey": encoded, "k": encoded,
+                                        "page": "1", "pageIndex": "1", "searchPage": "1", "pn": "1"]
+        // searchUrl 常为相对路径，必须与书源域名拼接
+        let url = RuleEngine.absoluteURL(RuleEngine.fillTemplate(template, values: values), base: source.url)
+        let method = (cfg["method"] as? String ?? "GET").uppercased()
+        let formBody = RuleEngine.fillTemplate(cfg["body"] as? String ?? "", values: values)
+        let fetch: (@escaping (String?) -> Void) -> Void = { done in
+            if method == "POST" && !formBody.isEmpty {
+                HTTPClient.postForm(url, body: formBody, headers: source.headers, timeout: 10, completion: done)
+            } else {
+                HTTPClient.text(url, headers: source.headers, timeout: 10, completion: done)
+            }
+        }
+        fetch { [weak self] bodyText in
+            guard let self = self, let body = bodyText else { completion([], false); return }
+            let listRule = source.searchList.isEmpty ? "body" : source.searchList
+            let items = self.rule.fragments(body, selector: listRule)
+            let fragments = items.isEmpty ? self.rule.apply(listRule, content: body) : items
             var out: [SearchHit] = []
             for f in fragments.prefix(20) {
                 let name = self.rule.apply(source.searchName.isEmpty ? "@text" : source.searchName, content: f).first ?? ""
@@ -111,7 +166,7 @@ final class NetworkBookService {
                                      author: author.trimmed, intro: intro.trimmed,
                                      bookUrl: bookUrl, sourceId: source.id, sourceName: source.name))
             }
-            completion(out)
+            completion(out, true)
         }
     }
 

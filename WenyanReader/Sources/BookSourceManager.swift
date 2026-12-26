@@ -66,9 +66,9 @@ final class BookSourceManager {
         var failed: [Int] = []
         for (idx, s) in candidates {
             group.enter()
-            HTTPClient.get(s.url, headers: s.headers, timeout: 4) { _, resp in
-                if let r = resp, (200...499).contains(r.statusCode) == false { lock.lock(); failed.append(idx); lock.unlock() }
-                if resp == nil { lock.lock(); failed.append(idx); lock.unlock() }
+            HTTPClient.get(s.url, headers: s.headers, timeout: 6) { _, resp in
+                // 仅明确服务端错误才判失效；国内站点偶发超时不误杀（搜索也不再依赖 healthy）
+                if let r = resp, r.statusCode >= 500 { lock.lock(); failed.append(idx); lock.unlock() }
                 group.leave()
             }
         }

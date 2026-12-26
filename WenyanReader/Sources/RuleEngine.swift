@@ -129,6 +129,144 @@ final class RuleEngine {
         for c in node.children { collectParagraphs(c, &out) }
     }
 
+    // MARK: - Legado 默认规则（class. / tag. / @ 层级 / .N 索引 / ## 正则）
+
+    private struct LSegment {
+        var tag: String?
+        var className: String?
+        var id: String?
+        var index: Int?
+        var excludes: [Int] = []
+        var attr: String?
+    }
+
+    /// 剥离 ##正则##替换 段，返回基础规则与替换操作列表
+    private func splitRegexOps(_ rule: String) -> (String, [(String, String)]) {
+        let segs = rule.components(separatedBy: "##")
+        var ops: [(String, String)] = []
+        var i = 1
+        while i < segs.count {
+            let pattern = segs[i]
+            let replacement = i + 1 < segs.count ? segs[i + 1] : ""
+            if !pattern.isEmpty { ops.append((pattern, replacement)) }
+            i += 2
+        }
+        return (segs.first ?? rule, ops)
+    }
+
+    private func applyRegexOps(_ values: [String], _ ops: [(String, String)]) -> [String] {
+        var out = values
+        for (p, r) in ops {
+            let template = r.hasSuffix("###") ? String(r.dropLast(3)) : r
+            out = out.map { regexReplace($0, pattern: p, template: template) }
+        }
+        return out
+    }
+
+    private func parseLegadoSegments(_ rule: String) -> [LSegment] {
+        let parts = rule.components(separatedBy: "@")
+        var segs: [LSegment] = []
+        for raw in parts {
+            let p = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if p.isEmpty { continue }
+            let low = p.lowercased()
+            if ["text", "text()", "textnodes", "href", "src", "html", "outerhtml", "html()", "value"].contains(low) {
+                var only = LSegment()
+                only.attr = low
+                segs.append(only)
+                continue
+            }
+            var s = LSegment()
+            var t = p
+            if let r = t.range(of: "!") {
+                let tail = String(t[r.upperBound...])
+                s.excludes = tail.components(separatedBy: CharacterSet(charactersIn: ",&"))
+                    .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                t = String(t[..<r.lowerBound])
+            }
+            if let re = try? NSRegularExpression(pattern: "\\.(\\d+)$", options: []) {
+                let ns = t as NSString
+                if let m = re.firstMatch(in: t, options: [], range: NSRange(location: 0, length: ns.length)) {
+                    s.index = Int(ns.substring(with: m.range(at: 1)))
+                    t = ns.replacingCharacters(in: m.range, with: "")
+                }
+            }
+            if t.hasPrefix("class.") {
+                s.className = String(t.dropFirst(6))
+            } else if t.hasPrefix("tag.") {
+                s.tag = String(t.dropFirst(4)).lowercased()
+            } else if t.hasPrefix(".") {
+                s.className = String(t.dropFirst())
+            } else if t.hasPrefix("#") {
+                s.id = String(t.dropFirst())
+            } else {
+                let toks = t.components(separatedBy: ".")
+                if let first = toks.first, !first.isEmpty { s.tag = first.lowercased() }
+                if toks.count > 1 { s.className = toks[1] }
+            }
+            if let tag = s.tag, tag.isEmpty { s.tag = nil }
+            if let c = s.className, c.isEmpty { s.className = nil }
+            segs.append(s)
+        }
+        return segs
+    }
+
+    private func legadoMatch(_ node: HTMLNode, _ s: LSegment) -> Bool {
+        if node.isText { return false }
+        if let t = s.tag, node.tag != t { return false }
+        if let c = s.className {
+            let classes = (node.attrs["class"] ?? "").components(separatedBy: .whitespaces)
+            if !classes.contains(c) { return false }
+        }
+        if let i = s.id, node.attrs["id"] != i { return false }
+        return true
+    }
+
+    /// 层级候选：优先直接子节点，容错补充所有后代
+    private func legadoCandidates(_ parent: HTMLNode) -> [HTMLNode] {
+        var out = parent.children
+        out.append(contentsOf: descendants(parent))
+        return out.unique { "\($0.tag)|\($0.attrs.description)|\($0.text.prefix(40))" }
+    }
+
+    private func legadoNodes(_ html: String, rule: String) -> [HTMLNode] {
+        let segs = parseLegadoSegments(rule)
+        var current: [HTMLNode] = [parseHTML(html)]
+        for s in segs where s.attr == nil {
+            var next: [HTMLNode] = []
+            for parent in current {
+                let found = legadoCandidates(parent).filter { legadoMatch($0, s) }
+                for (j, kid) in found.enumerated() where !s.excludes.contains(j) { next.append(kid) }
+            }
+            next = next.unique { "\($0.tag)|\($0.attrs.description)|\($0.text.prefix(60))" }
+            if let idx = s.index { next = idx < next.count ? [next[idx]] : [] }
+            current = next
+            if current.isEmpty { break }
+        }
+        return current
+    }
+
+    private func legadoAttribute(_ node: HTMLNode, _ attr: String?) -> String {
+        let a = attr?.lowercased() ?? "text"
+        if a == "text" || a == "text()" || a == "textnodes" || a == "html" || a == "outerhtml" || a == "html()" {
+            return text(of: node).trimmed
+        }
+        return node.attrs[a] ?? ""
+    }
+
+    func legadoValues(_ html: String, rule: String) -> [String] {
+        let segs = parseLegadoSegments(rule)
+        let attr = segs.last?.attr
+        let hasSelector = segs.contains { $0.attr == nil }
+        let nodes = hasSelector ? legadoNodes(html, rule: rule)
+                                : descendants(parseHTML(html)).filter { !$0.isText }
+        return nodes.map { legadoAttribute($0, attr) }.filter { !$0.isEmpty }
+    }
+
+    func legadoFragments(_ html: String, rule: String) -> [String] {
+        legadoNodes(html, rule: rule).map { serialize($0) }
+    }
+
     // MARK: - CSS 选择器子集
 
     private struct Compound {
@@ -240,8 +378,24 @@ final class RuleEngine {
         }.filter { !$0.isEmpty }
     }
 
-    /// 返回每个匹配节点的 HTML 片段，用于对列表项再套用子规则（Legado bookList 语义）
+    /// 返回每个匹配节点的 HTML/JSON 片段，用于对列表项再套用子规则（Legado bookList 语义）
     func fragments(_ html: String, selector raw: String) -> [String] {
+        if RuleSafety.containsScript(raw) { return [] }
+        let (base, ops) = splitRegexOps(raw)
+        for alternative in base.components(separatedBy: "||") {
+            let a = alternative.trimmed
+            if a.isEmpty { continue }
+            var out: [String] = []
+            if a.hasPrefix("$") { out = jsonFragments(html, path: a) }
+            else if a.hasPrefix("//") || a.hasPrefix(".//") { out = xpath(html, expression: a) }
+            else if a.hasPrefix("@css:") || a.hasPrefix("css:") { out = cssFragments(html, selector: a) }
+            else { out = legadoFragments(html, rule: a) }
+            if !out.isEmpty { return applyRegexOps(out, ops) }
+        }
+        return []
+    }
+
+    private func cssFragments(_ html: String, selector raw: String) -> [String] {
         let (compounds, _) = parseSelector(raw)
         if compounds.isEmpty { return [] }
         let root = parseHTML(html)
@@ -306,7 +460,20 @@ final class RuleEngine {
 
     // MARK: - JSONPath 子集
 
-    func jsonPath(_ json: String, path: String) -> [String] {
+    private func dictValues(_ v: Any, key: String) -> [Any] {
+        var out: [Any] = []
+        if let d = v as? [String: Any] {
+            if let x = d[key] {
+                if let a = x as? [Any] { out.append(contentsOf: a) } else { out.append(x) }
+            }
+            for sub in d.values { out.append(contentsOf: dictValues(sub, key: key)) }
+        } else if let a = v as? [Any] {
+            for sub in a { out.append(contentsOf: dictValues(sub, key: key)) }
+        }
+        return out
+    }
+
+    private func jsonRaw(_ json: String, path: String) -> [Any] {
         guard let data = json.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data, options: []) else { return [] }
         var p = path
@@ -320,22 +487,40 @@ final class RuleEngine {
             let key = part.replacingOccurrences(of: "[*]", with: "")
             for v in values {
                 if star {
-                    if let arr = v as? [Any] { next.append(contentsOf: arr) }
-                    else if let d = v as? [String: Any] {
-                        if key.isEmpty { next.append(contentsOf: d.values) }
-                        else if let x = d[key] { if let a = x as? [Any] { next.append(contentsOf: a) } else { next.append(x) } }
+                    if key.isEmpty {
+                        if let arr = v as? [Any] { next.append(contentsOf: arr) }
+                        else if let d = v as? [String: Any] { next.append(contentsOf: d.values) }
+                    } else {
+                        next.append(contentsOf: dictValues(v, key: key))
+                        if let arr = v as? [Any] { next.append(contentsOf: arr) }
                     }
                 } else if let d = v as? [String: Any], let x = d[key] {
-                    if let a = x as? [Any], part.hasSuffix("[*]") { next.append(contentsOf: a) } else { next.append(x) }
+                    if let a = x as? [Any] { next.append(contentsOf: a) } else { next.append(x) }
                 }
             }
             values = next
         }
-        return values.map { v -> String in
+        return values
+    }
+
+    func jsonPath(_ json: String, path: String) -> [String] {
+        jsonRaw(json, path: path).map { v -> String in
             if let s = v as? String { return s }
             if let n = v as? NSNumber { return n.stringValue }
             if let d = try? JSONSerialization.data(withJSONObject: v, options: []), let s = String(data: d, encoding: .utf8) { return s }
             return "\(v)"
+        }
+    }
+
+    /// JSON 书源的列表片段：把每个匹配对象序列化成 JSON 文本，供子规则再次套用
+    func jsonFragments(_ json: String, path: String) -> [String] {
+        jsonRaw(json, path: path).compactMap { v -> String? in
+            if let s = v as? String { return s }
+            if let n = v as? NSNumber { return n.stringValue }
+            if let d = try? JSONSerialization.data(withJSONObject: v, options: []) {
+                return String(data: d, encoding: .utf8)
+            }
+            return nil
         }
     }
 
@@ -347,30 +532,25 @@ final class RuleEngine {
         return re.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: template)
     }
 
-    /// Legado 风格规则串统一入口：支持 ||（或）、##正则##替换、@css: / //xpath / $.jsonpath
+    /// Legado 风格规则串统一入口：||（或）、##正则##替换、默认规则 / @css: / //xpath / $.jsonpath
     func apply(_ rule: String, content: String, baseURL: String? = nil) -> [String] {
-        var text = content
         if RuleSafety.containsScript(rule) { return [] }
-        // 规则串中的 ##pattern##replacement 段先做替换
-        if rule.contains("##") {
-            let segs = rule.components(separatedBy: "##")
-            if segs.count >= 3 { text = regexReplace(text, pattern: segs[1], template: segs[2]) }
-        }
+        let (base, ops) = splitRegexOps(rule)
         var result: [String] = []
-        for alternative in rule.components(separatedBy: "||") {
+        for alternative in base.components(separatedBy: "||") {
             let a = alternative.trimmed
             if a.isEmpty { continue }
-            if a.hasPrefix("//") || a.hasPrefix(".//") { result.append(contentsOf: xpath(text, expression: a)) }
-            else if a.hasPrefix("$") { result.append(contentsOf: jsonPath(text, path: a)) }
-            else if a.hasPrefix("@css:") || a.contains(".") || a.contains("#") || a.contains("[") || a.contains("@") {
-                result.append(contentsOf: select(text, selector: a))
-            } else if a.hasPrefix("##") { continue }
-            else { result.append(a) }
+            if a.hasPrefix("//") || a.hasPrefix(".//") { result = xpath(content, expression: a) }
+            else if a.hasPrefix("$") { result = jsonPath(content, path: a) }
+            else if a.hasPrefix("@css:") || a.hasPrefix("css:") { result = select(content, selector: a) }
+            else if a.hasPrefix("http://") || a.hasPrefix("https://") { result = [a] }
+            else if a.hasPrefix("class.") || a.hasPrefix("tag.") || a.hasPrefix(".") || a.contains("@") || a.contains(".") {
+                result = legadoValues(content, rule: a)
+            } else { result = [a] }
             if !result.isEmpty { break }
         }
-        if let base = baseURL {
-            result = result.map { Self.absoluteURL($0, base: base) }
-        }
+        result = applyRegexOps(result, ops)
+        if let b = baseURL { result = result.map { Self.absoluteURL($0, base: b) } }
         return result.map { $0.trimmed }.filter { !$0.isEmpty }
     }
 
