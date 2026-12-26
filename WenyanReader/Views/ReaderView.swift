@@ -93,13 +93,12 @@ struct ReaderView: View {
             afterParagraphs(proxy: proxy)
         } else {
             loading = true
-            NetworkBookService.shared.content(book: book, chapter: ch, sources: store.sources) { [weak self] ps in
-                guard let self = self else { return }
-                self.store.ensureParagraphs(ps)
+            NetworkBookService.shared.content(book: book, chapter: ch, sources: store.sources) { ps in
+                store.ensureParagraphs(ps)
                 DispatchQueue.main.async {
-                    self.paragraphs = ps
-                    self.loading = false
-                    self.afterParagraphs(proxy: proxy)
+                    paragraphs = ps
+                    loading = false
+                    afterParagraphs(proxy: proxy)
                 }
             }
         }

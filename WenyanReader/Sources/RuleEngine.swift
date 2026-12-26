@@ -126,7 +126,7 @@ final class RuleEngine {
                 if !childHasBlock { out.append(t); return }
             }
         }
-        for c in node.children { collectParagraphs(c, out) }
+        for c in node.children { collectParagraphs(c, &out) }
     }
 
     // MARK: - CSS 选择器子集

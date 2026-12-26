@@ -126,7 +126,7 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
             for (i, s) in sentences.enumerated() {
                 let u = AVSpeechUtterance(string: s)
                 u.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-                u.rate = Float(AVSpeechUtteranceDefaultSpeechRate * r)
+                u.rate = Float(AVSpeechUtteranceDefaultSpeechRate) * Float(r)
                 u.pitchMultiplier = Float(pitch + (i % 2 == 0 ? 0.03 : -0.02))
                 u.postUtteranceDelay = i == sentences.count - 1 ? pause : pause * 0.4
                 u.volume = 1.0

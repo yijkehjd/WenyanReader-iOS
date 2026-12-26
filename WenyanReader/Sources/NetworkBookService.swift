@@ -91,19 +91,19 @@ final class NetworkBookService {
 
     private func searchInSource(_ key: String, source: BookSource, completion: @escaping ([SearchHit]) -> Void) {
         let encoded = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
-        var url = RuleEngine.fillTemplate(source.searchUrl, ["key": encoded, "keyword": encoded, "searchKey": encoded, "k": encoded])
+        var url = RuleEngine.fillTemplate(source.searchUrl, values: ["key": encoded, "keyword": encoded, "searchKey": encoded, "k": encoded])
         // Legado 的 ",{...}" 后缀是请求配置，声明式子集只取 URL 部分，绝不执行脚本
         if let comma = url.range(of: ",{") { url = String(url[..<comma.lowerBound]) }
         HTTPClient.text(url, headers: source.headers, timeout: 9) { [weak self] body in
             guard let self = self, let body = body else { completion([]); return }
             let items = self.rule.fragments(body, selector: source.searchList.isEmpty ? "body" : source.searchList)
-            let fragments = items.isEmpty ? self.rule.apply(source.searchList, body) : items
+            let fragments = items.isEmpty ? self.rule.apply(source.searchList, content: body) : items
             var out: [SearchHit] = []
             for f in fragments.prefix(20) {
-                let name = self.rule.apply(source.searchName.isEmpty ? "@text" : source.searchName, f).first ?? ""
-                let author = self.rule.apply(source.searchAuthor, f).first ?? ""
-                let intro = self.rule.apply(source.searchIntro, f).first ?? ""
-                var bookUrl = self.rule.apply(source.searchBookUrl.isEmpty ? "@href" : source.searchBookUrl, f).first ?? ""
+                let name = self.rule.apply(source.searchName.isEmpty ? "@text" : source.searchName, content: f).first ?? ""
+                let author = self.rule.apply(source.searchAuthor, content: f).first ?? ""
+                let intro = self.rule.apply(source.searchIntro, content: f).first ?? ""
+                var bookUrl = self.rule.apply(source.searchBookUrl.isEmpty ? "@href" : source.searchBookUrl, content: f).first ?? ""
                 if name.trimmed.isEmpty { continue }
                 bookUrl = RuleEngine.absoluteURL(bookUrl, base: url)
                 if bookUrl.isEmpty { bookUrl = url }
@@ -184,8 +184,8 @@ final class NetworkBookService {
             let frags = self.rule.fragments(body, selector: source.tocList.isEmpty ? "a" : source.tocList)
             var out: [Chapter] = []
             for f in frags.prefix(600) {
-                let name = self.rule.apply(source.tocName.isEmpty ? "@text" : source.tocName, f).first ?? ""
-                var u = self.rule.apply(source.tocUrl.isEmpty ? "@href" : source.tocUrl, f).first ?? ""
+                let name = self.rule.apply(source.tocName.isEmpty ? "@text" : source.tocName, content: f).first ?? ""
+                var u = self.rule.apply(source.tocUrl.isEmpty ? "@href" : source.tocUrl, content: f).first ?? ""
                 u = RuleEngine.absoluteURL(u, base: hit.bookUrl)
                 if name.trimmed.isEmpty { continue }
                 let i = out.count
@@ -212,7 +212,7 @@ final class NetworkBookService {
             }
             completion(sections.enumerated().map { i, s in
                 let idx = s["index"] as? String ?? "\(i)"
-                Chapter(id: Chapter.pid(bookId, i), bookId: bookId, index: i,
+                return Chapter(id: Chapter.pid(bookId, i), bookId: bookId, index: i,
                         title: (s["line"] as? String ?? "第\(i + 1)节").stripHTML,
                         url: "wikisource://\(page)#\(idx)")
             })
@@ -254,7 +254,7 @@ final class NetworkBookService {
             guard let self = self, let body = body else {
                 completion(make(["本章正文暂不可用（网络不可达），已保留离线缓存。"])); return
             }
-            let values = self.rule.apply(source?.contentRule.isEmpty == false ? source!.contentRule : "body", body)
+            let values = self.rule.apply(source?.contentRule.isEmpty == false ? source!.contentRule : "body", content: body)
             var texts: [String] = []
             for v in values { texts.append(contentsOf: v.splitParagraphs) }
             completion(make(texts.isEmpty ? self.rule.extractParagraphs(body) : texts))
