@@ -1,0 +1,116 @@
+name: Build TrollStore IPA
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'ci-logs/**'
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wenyanreader-ipa
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen / ldid
+        run: |
+          set -x
+          xcodebuild -version
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install ldid || echo "ldid unavailable, will use codesign ad-hoc"
+          xcodegen --version
+        shell: bash
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build unsigned .app
+        run: |
+          set -o pipefail
+          DERIVED="$RUNNER_TEMP/derived"
+          xcodebuild \
+            -project WenyanReader.xcodeproj \
+            -target WenyanReader \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            ENABLE_BITCODE=NO \
+            clean build 2>&1 | tee build.log
+          APP="$DERIVED/Build/Products/Release-iphoneos/WenyanReader.app"
+          test -d "$APP" || { echo "::error::.app not produced"; exit 1; }
+          echo "APP_PATH=$APP" >> "$GITHUB_ENV"
+        shell: bash
+
+      - name: Fakesign app (TrollStore compatible)
+        run: |
+          APP="$APP_PATH"
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist" 2>/dev/null || echo "")
+          if [ -z "$EXE" ] || [ "$EXE" = '$(EXECUTABLE_NAME)' ]; then EXE="WenyanReader"; fi
+          BIN="$APP/$EXE"
+          test -f "$BIN" || { echo "::error::executable not found: $BIN"; exit 1; }
+          echo "Binary: $BIN"
+          if command -v ldid >/dev/null 2>&1; then
+            ldid -S "$BIN"
+          else
+            codesign --force --sign - "$APP"
+          fi
+          codesign -dv "$APP" 2>&1 || true
+        shell: bash
+
+      - name: Package IPA
+        run: |
+          rm -rf Payload WenyanReader.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry WenyanReader.ipa Payload
+          ls -lh WenyanReader.ipa
+          unzip -l WenyanReader.ipa | head -20
+        shell: bash
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WenyanReader-IPA
+          path: WenyanReader.ipa
+          if-no-files-found: error
+
+      - name: Publish IPA to GitHub Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="ipa-build-${{ github.run_number }}"
+          gh release create "$TAG" WenyanReader.ipa \
+            --title "文言阅 IPA #${{ github.run_number }}" \
+            --notes "云端 macOS runner 自动构建；无开发者账号、无付费证书，TrollStore 可直接安装。" || \
+          gh release upload "$TAG" WenyanReader.ipa --clobber
+        shell: bash
+
+      - name: Publish build log (for automated diagnosis)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="ci-log-${{ github.run_number }}"
+          [ -f build.log ] || echo "no build.log produced" > build.log
+          gh release create "$TAG" build.log \
+            --title "Build log #${{ github.run_number }}" \
+            --notes "xcodebuild log" || \
+          gh release upload "$TAG" build.log --clobber || true
+        shell: bash

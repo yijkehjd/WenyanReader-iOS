@@ -1,0 +1,71 @@
+import Foundation
+import SwiftUI
+
+/// 全部配置仅保存在设备本地 UserDefaults。
+/// 用户填写的 API Key 不会写入代码仓库、日志或构建产物。
+final class AppSettings: ObservableObject {
+    static let shared = AppSettings()
+    private let d = UserDefaults.standard
+
+    // 翻译引擎：free = 匿名免费通道；custom = OpenAI 兼容（用户自填 Key）
+    @Published var translationMode: String
+    @Published var translationKey: String
+    @Published var translationBaseURL: String
+    @Published var translationModel: String
+
+    // 朗读引擎：edge = Edge 神经语音；custom = 用户自填的情感 TTS
+    @Published var ttsMode: String
+    @Published var ttsProvider: String          // elevenlabs / openai-compatible / custom
+    @Published var ttsKey: String
+    @Published var ttsBaseURL: String
+    @Published var ttsModel: String
+    @Published var ttsVoice: String
+
+    // 阅读与朗读偏好
+    @Published var fontSize: Double
+    @Published var theme: Int
+    @Published var speechMode: Int
+    @Published var speechRate: Double
+    @Published var edgeVoice: String
+
+    private init() {
+        translationMode = d.string(forKey: "tr_mode") ?? "free"
+        translationKey = d.string(forKey: "tr_key") ?? ""
+        translationBaseURL = d.string(forKey: "tr_base") ?? "https://api.openai.com/v1"
+        translationModel = d.string(forKey: "tr_model") ?? "gpt-4o-mini"
+        ttsMode = d.string(forKey: "tts_mode") ?? "edge"
+        ttsProvider = d.string(forKey: "tts_provider") ?? "elevenlabs"
+        ttsKey = d.string(forKey: "tts_key") ?? ""
+        ttsBaseURL = d.string(forKey: "tts_base") ?? "https://api.elevenlabs.io/v1"
+        ttsModel = d.string(forKey: "tts_model") ?? "eleven_multilingual_v2"
+        ttsVoice = d.string(forKey: "tts_voice") ?? ""
+        fontSize = d.object(forKey: "font_size") as? Double ?? 19
+        theme = d.object(forKey: "theme") as? Int ?? 0
+        speechMode = d.object(forKey: "speech_mode") as? Int ?? 0
+        speechRate = d.object(forKey: "speech_rate") as? Double ?? 1.0
+        edgeVoice = d.string(forKey: "edge_voice") ?? "zh-CN-XiaoxiaoNeural"
+    }
+
+    func save() {
+        d.set(translationMode, forKey: "tr_mode")
+        d.set(translationKey, forKey: "tr_key")
+        d.set(translationBaseURL, forKey: "tr_base")
+        d.set(translationModel, forKey: "tr_model")
+        d.set(ttsMode, forKey: "tts_mode")
+        d.set(ttsProvider, forKey: "tts_provider")
+        d.set(ttsKey, forKey: "tts_key")
+        d.set(ttsBaseURL, forKey: "tts_base")
+        d.set(ttsModel, forKey: "tts_model")
+        d.set(ttsVoice, forKey: "tts_voice")
+        d.set(fontSize, forKey: "font_size")
+        d.set(theme, forKey: "theme")
+        d.set(speechMode, forKey: "speech_mode")
+        d.set(speechRate, forKey: "speech_rate")
+        d.set(edgeVoice, forKey: "edge_voice")
+    }
+
+    var readingTheme: ReadingTheme { ReadingTheme(rawValue: theme) ?? .paper }
+    var mode: SpeechMode { SpeechMode(rawValue: speechMode) ?? .original }
+    var customTranslationReady: Bool { !translationKey.trimmed.isEmpty }
+    var customTTSReady: Bool { !ttsKey.trimmed.isEmpty }
+}

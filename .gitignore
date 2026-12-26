@@ -1,0 +1,16 @@
+# XcodeGen / xcodebuild 产物
+*.xcodeproj/
+DerivedData/
+build/
+Payload/
+*.ipa
+build.log
+Info.plist
+.DS_Store
+xcuserdata/
+
+# 绝不提交任何凭据
+*.p12
+*.mobileprovision
+*secret*
+.env
