@@ -118,6 +118,7 @@ final class LibraryStore: ObservableObject {
         let missing = !sources.contains(where: { $0.id == ZijinGujiService.sourceId })
             || !sources.contains(where: { $0.id == ClassicCatalogService.sourceId })
             || !sources.contains(where: { $0.id == ShidianGujiService.sourceId })
+            || !sources.contains(where: { $0.id == GuWenService.sourceId })
         guard sources.isEmpty || missing else { return }
         bootstrapping = true
         status = sources.isEmpty ? "正在启用内置公版古籍通道…" : "正在补充内置公版馆藏并刷新订阅…"

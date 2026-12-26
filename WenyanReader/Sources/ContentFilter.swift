@@ -46,10 +46,11 @@ enum ContentFilter {
         func score(_ h: SearchHit) -> Int {
             if h.sourceId == ClassicCatalogService.sourceId { return 0 }
             if h.sourceId == ZijinGujiService.sourceId { return 1 }
-            if h.sourceId == BuiltinSources.wikisourceId { return 2 }
+            if h.sourceId == GuWenService.sourceId { return 2 }      // 中华古籍库 15694 部
+            if h.sourceId == BuiltinSources.wikisourceId { return 3 }
             if h.sourceId == ShidianGujiService.sourceId { return 9 } // 网页跳转通道排最后
-            if h.sourceId.hasPrefix("builtin-") { return 3 }
-            return 4
+            if h.sourceId.hasPrefix("builtin-") { return 4 }
+            return 5
         }
         return hits.sorted { score($0) < score($1) }
     }

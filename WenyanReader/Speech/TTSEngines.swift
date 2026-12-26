@@ -230,34 +230,52 @@ final class CustomHTTPTTSEngine: TTSEngine {
     }
 }
 
-/// TTS 调度：可插拔引擎 + 自动兜底链
+/// 一次性回调：并发引擎竞速时只允许第一个有效结果生效
+private final class TTSOnce {
+    private let lock = NSLock()
+    private var done = false
+    private let completion: (TTSPayload?) -> Void
+    init(_ completion: @escaping (TTSPayload?) -> Void) { self.completion = completion }
+    func finish(_ payload: TTSPayload?) {
+        lock.lock()
+        if done { lock.unlock(); return }
+        done = true
+        lock.unlock()
+        completion(payload)
+    }
+}
+
+/// TTS 调度：在线引擎并发竞速 + 硬超时系统语音兜底。
+/// 旧版串行链会依次等待每个在线引擎的完整超时（累计可达 40 秒以上），
+/// 表现为「点了朗读没反应」；现在任何在线通道成功即刻出声，最多 3 秒必由系统语音起播。
 final class TTSService {
     static let shared = TTSService()
-    private func chain() -> [TTSEngine] {
+
+    private func onlineEngines() -> [TTSEngine] {
         let s = AppSettings.shared
         var list: [TTSEngine] = []
         if s.ttsMode == "custom" && s.customTTSReady { list.append(CustomHTTPTTSEngine.shared) }
-        // 内置开源中文音色优先；服务不可用时自动快速降级
         if s.openTTSEnabled { list.append(OpenSourceTTSEngine.shared) }
         if s.ttsMode != "custom" || !s.customTTSReady {
             list.append(EdgeTTSEngine.shared)
             list.append(PollinationsAudioTTSEngine.shared)
         }
-        list.append(SystemTTSEngine.shared)
         return list
     }
 
     func synthesize(text: String, emotion: Emotion, rate: Double, completion: @escaping (TTSPayload?) -> Void) {
-        let engines = chain()
-        attempt(0, engines, text: text, emotion: emotion, rate: rate, completion: completion)
-    }
-
-    private func attempt(_ i: Int, _ engines: [TTSEngine], text: String, emotion: Emotion,
-                         rate: Double, completion: @escaping (TTSPayload?) -> Void) {
-        guard i < engines.count else { completion(nil); return }
-        engines[i].synthesize(text: text, emotion: emotion, rate: rate) { [weak self] payload in
-            if let p = payload { completion(p) }
-            else { self?.attempt(i + 1, engines, text: text, emotion: emotion, rate: rate, completion: completion) }
+        let once = TTSOnce(completion)
+        let fallback = {
+            SystemTTSEngine.shared.synthesize(text: text, emotion: emotion, rate: rate) { once.finish($0) }
         }
+        let engines = onlineEngines()
+        if engines.isEmpty { fallback(); return }
+        for e in engines {
+            e.synthesize(text: text, emotion: emotion, rate: rate) { payload in
+                if let p = payload { once.finish(p) }
+            }
+        }
+        // 在线服务不可达 / 排队时，3 秒后用离线系统语音立即起播，绝不空等
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3.0) { fallback() }
     }
 }

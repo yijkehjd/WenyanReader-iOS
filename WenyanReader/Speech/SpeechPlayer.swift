@@ -22,6 +22,7 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
     private var audioPlayer: AVAudioPlayer?
     private let synthesizer = AVSpeechSynthesizer()
     private var pausedByUser = false
+    private var generation = 0
     private let lock = NSLock()
 
     private override init() {
@@ -49,6 +50,7 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
         pausedByUser = false
         configureSession()
         isPlaying = true
+        status = "正在启动朗读…"
         playCurrent()
     }
 
@@ -70,6 +72,7 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
     }
 
     func stop() {
+        generation += 1   // 让旧的合成回调 / delegate 回调全部失效
         audioPlayer?.stop(); audioPlayer = nil
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         items = []; index = 0
@@ -95,12 +98,14 @@ final class SpeechPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate, AVS
     private func playCurrent() {
         guard index < items.count else { stop(); status = "播放完毕"; return }
         let item = items[index]
+        let g = generation
         DispatchQueue.main.async {
+            guard self.generation == g else { return }
             self.currentLabel = item.label
             self.status = "正在合成 · \(item.emotion.rawValue)"
         }
         TTSService.shared.synthesize(text: item.text, emotion: item.emotion, rate: rate) { [weak self] payload in
-            guard let self = self, !self.pausedByUser, self.isPlaying else { return }
+            guard let self = self, self.generation == g, !self.pausedByUser, self.isPlaying else { return }
             if let payload = payload { self.handle(payload) }
             else { self.next() }
         }

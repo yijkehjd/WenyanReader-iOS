@@ -3,7 +3,6 @@ import SwiftUI
 struct BookshelfView: View {
     @EnvironmentObject var store: LibraryStore
     @State private var showAdd = false
-    @State private var showMarks = false
     @State private var showSearch = false
     @State private var readerBook: Book?
     @State private var readerChapter = 0
@@ -95,7 +94,6 @@ struct BookshelfView: View {
                     HStack(spacing: 14) {
                         if !selectionMode {
                             Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
-                            Button { showMarks = true } label: { Image(systemName: "bookmark") }
                             Button { showAdd = true } label: { Image(systemName: "plus") }
                         }
                         Button {
@@ -117,17 +115,15 @@ struct BookshelfView: View {
                     selectionMode = false
                 }
             } message: {
-                Text("将连同本地缓存的目录、正文、译文、进度与书签一并移除，此操作不可撤销。")
+                Text("将连同本地缓存的目录、正文、译文与阅读进度一并移除，此操作不可撤销。")
             }
             .sheet(isPresented: $showAdd) { AddBookView() }
-            .sheet(isPresented: $showMarks) { AllMarksView { jump($0, $1) } }
             .sheet(isPresented: $showSearch) { GlobalSearchView { jump($0, $1) } }
         }
     }
 
     private func jump(_ bookId: String, _ chapter: Int) {
         guard let b = store.books.first(where: { $0.id == bookId }) else { return }
-        showMarks = false
         showSearch = false
         readerBook = b
         readerChapter = chapter
@@ -204,34 +200,3 @@ private struct GlobalSearchView: View {
     }
 }
 
-private struct AllMarksView: View {
-    let onJump: (String, Int) -> Void
-    @EnvironmentObject var store: LibraryStore
-    @Environment(\.dismiss) var dismiss
-
-    var body: some View {
-        NavigationView {
-            List {
-                if store.marks.isEmpty {
-                    Text("还没有书签或笔记。阅读时点段落下方的「书签/笔记」即可添加。")
-                        .font(.caption).foregroundColor(.secondary)
-                }
-                ForEach(store.marks) { m in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Button { onJump(m.bookId, m.chapterIdx) } label: {
-                            Text("\(m.bookTitle) · 第\(m.chapterIdx + 1)章 第\(m.pIdx + 1)段")
-                                .font(.caption).foregroundColor(.accentColor)
-                        }.buttonStyle(.borderless)
-                        Text(m.excerpt).font(.callout).lineLimit(3)
-                        if !m.note.isEmpty { Text("笔记：\(m.note)").font(.caption).foregroundColor(.secondary) }
-                    }
-                    .swipeActions {
-                        Button(role: .destructive) { store.deleteMark(m.id) } label: { Label("删除", systemImage: "trash") }
-                    }
-                }
-            }
-            .navigationTitle("书签与笔记 · \(store.marks.count)")
-            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() } } }
-        }
-    }
-}

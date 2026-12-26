@@ -26,14 +26,15 @@ WenyanReader/
   Models/    Models.swift, Settings.swift
   Store/     Database.swift, LibraryStore.swift
   Sources/   RuleEngine.swift, BuiltinSources.swift, BookSourceManager.swift, NetworkBookService.swift,
-             ClassicCatalogService.swift, ShidianGujiService.swift, ZijinGujiService.swift, ContentFilter.swift
+             ClassicCatalogService.swift, GuWenService.swift, ShidianGujiService.swift,
+             ZijinGujiService.swift, ContentFilter.swift
   Import/    MiniZIP.swift, LocalImporter.swift
   Translate/ TranslationEngines.swift, LocalTranslationEngine.swift, GuwenPreprocessor.swift, ChineseConverter.swift
   Speech/    TTSEngines.swift, OpenSourceTTSEngine.swift, SpeechPlayer.swift
   Views/     BookshelfView.swift, AddBookView.swift, ReaderView.swift, SourcesView.swift, SettingsView.swift
   Resources/ Assets.xcassets（AppIcon，「文言」文字 LOGO）、AppIcon*.png、
-             ClassicCatalog.json（62 部公版古籍目录）、ShidianIndex.json（识典古籍公开索引）、
-             Bitext.json（9548 组 CC0 古译今对照）
+             ClassicCatalog.json（62 部公版古籍目录）、GuWenCatalog.json（15694 部古籍书目索引）、
+             ShidianIndex.json（识典古籍公开索引）、Bitext.json（9548 组 CC0 古译今对照）
 ```
 
 ## 功能实现要点
@@ -42,15 +43,16 @@ WenyanReader/
 |---|---|
 | 只留正规古籍 | 已移除全部网络小说订阅（yck-novel / lifves / yuedu / aoaostar 等）；`ContentFilter` 自动剔除小说站点书源与小说类搜索结果，历史遗留源一次性清理；用户仍可自行添加合规订阅 |
 | 内置主力书源 | `中华古籍·公版精校`：62 部经史子集 / 蒙学 / 医籍（含《千字文》《黄帝内经》《论语》《史记》《文心雕龙》《伤寒论》等），来自开源公版精校仓库 `hanzhaodeng/chinese-ancient-text`，目录内置、正文按需多 CDN 镜像获取，支持逐段译文与朗读 |
+| 中华古籍库·殆知阁 | 内置 `lhw828/GuWen` 全量书目索引 **15694 部**（十藏 / 187 个子类，与站点统计一致），仅存书名 + 分类 + 路径，可由书名直接搜到并加入书架；正文按 `书名.html` / `书名_pageN.html` 分页按需联网读取（raw.githubusercontent 主镜像 + fastly.jsdelivr 备用），提取 `<div class="content">` 切段，支持逐段译文与连续听书。含《千字文》《黄帝内经素问》《史记》《文心雕龙》等；**不打包任何正文**，保留原仓库署名 |
 | 识典古籍通道 | 内置站点公开 sitemap 搜索索引 2872 条（635 部书名 + 相关词条）；App 内搜到后一键跳转官方网页阅读（含图文对照、繁简、译文、听书）。**不抓取、不打包其正文**，理由见下方「关于识典古籍」 |
 | 其他通道 | 子衿公版馆藏 240 部（多 CDN 镜像，逐书 `content.json`，保留版本/许可/署名）+ 维基文库公版 API + 公版离线书库；书名直搜聚合全部通道，简繁双向匹配，结果按「可读公版优先、网页通道最后」排序 |
 | 声明式规则 | 仅 CSS / XPath / JSONPath 子集、Legado 默认规则（`class.`/`tag.`/`@` 层级/`.N` 索引/`##` 正则）、正则替换；兼容新版字符串化规则组与老式扁平字段 + `searchKey` 占位符；`RuleSafety` 过滤 `<js>`、`@js:`、`eval(` 等脚本源 |
 | 本地导入 | TXT（UTF-8 / GB18030 自动识别）+ EPUB（纯 Swift MiniZIP + DEFLATE，解析 container.xml / OPF spine），章节与段落切分 |
 | 逐段译文 | **本机即时出译文**：内置 CC0 古译今对照库（NiuTrans Classical-Modern 双语语料 9548 组句子级权威译文，含《黄帝内经》素问/灵枢 162 篇）+ 文言虚词/句式规则意译，零网络零 Key，永不出现「一直正在翻译」；在线匿名通道 / 自定义大模型随后异步精译增强并写 SQLite 缓存，失败静默保留本机译文；阅读页区分「本机即时 / 在线精译」并支持重试 |
-| 朗读 | 可插拔引擎：开源中文音色（Kokoro-82M-v1.1-zh / Apache-2.0、MeloTTS / MIT 的免 Key 公开推理端点）→ Edge 神经语音（Sec-MS-GEC v2 + WebSocket + SSML `mstts:express-as`/`prosody`/`break`/`emphasis`）→ Pollinations 免费音频 → iOS 高质量中文系统语音（自动挑增强音色、逐句韵律起伏与情感停顿）；上下文情感判定注入语调与停顿；三种朗读模式、后台音频、语速、连续听书 |
+| 朗读 | **点击工具栏朗读按钮即自动开始连续朗读本章**（从上次阅读进度起）；引擎改为「在线音色并发竞速 + 3 秒硬超时系统语音兜底」，修掉旧版串行等待 40 秒才出声的「点了没反应」问题：`TTSOnce` 保证首个有效音频生效，停止/重播用 `generation` 隔离旧回调。可插拔引擎：开源中文音色（Kokoro-82M-v1.1-zh / Apache-2.0、MeloTTS / MIT 免 Key 端点）→ Edge 神经语音（Sec-MS-GEC v2 + WebSocket + SSML `mstts:express-as`/`prosody`/`break`/`emphasis`）→ Pollinations 免费音频 → iOS 高质量中文系统语音（自动挑增强音色、逐句韵律起伏与情感停顿）；三种朗读模式、后台音频、语速、播放/暂停/下一段/停止。已按要求**取消逐段朗读**，只保留逐段译文 |
 | 升级口 | 设置页可配置翻译与 TTS 的 API Key / Base URL / 模型名 / 音色 ID 与开源音色选择，热切换 OpenAI 兼容翻译与 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等情感 TTS，无需重新编译 |
 | 密钥安全 | 用户 Key 仅保存在设备本地 UserDefaults，不进入仓库、日志与构建产物 |
-| 阅读体验 | 书架（支持编辑多选 / 全选 / 批量移出书架）、SQLite 进度记忆、章节目录、字号与 5 套背景主题（含宣白朱栏）、右起竖排阅读、简繁显示切换、朱丝版框界栏、书签/读书笔记、全文检索 |
+| 阅读体验 | 书架（支持编辑多选 / 全选 / 批量移出书架）、SQLite 进度记忆、章节目录、字号与 5 套背景主题（含宣白朱栏）、右起竖排阅读、简繁显示切换、朱丝版框界栏、全文检索；已按要求**取消书签 / 笔记**相关入口与编辑面板 |
 | App 图标 | 宣纸底 + 墨线版框 + 朱红方印 + 楷体竖排「文言」二字，1024 PNG 编译进 Assets.car，同时提供 bundle 根图标与 `CFBundleIcons` |
 
 ## 关于识典古籍：为什么不能把书全部内置
@@ -64,7 +66,7 @@ WenyanReader/
 
 因此采用**官方公开索引 + 官方网页直达**的替代方案：内置 `sitemap/search/index1.xml` 的 2868 条搜索落地页词条（书名候选 + 常用典籍补充 = 2872 条，其中 635 条书名），仅保存书名/词条与跳转链接，不含任何正文；App 内搜索命中后跳转识典古籍官方页面阅读，并在书源页提供官网入口。这样既能在 App 内查到这些书，又尊重站点规则与整理者权益。
 
-真正「可在 App 内离线读、逐段译文、朗读」的部分，由 62 部公版精校古籍 + 子衿公版馆藏 + 维基文库 + 本地 TXT/EPUB 导入承担。
+真正「可在 App 内读、逐段译文、朗读」的部分，由 15694 部中华古籍库（目录内置、正文按需联网）+ 62 部公版精校古籍 + 子衿公版馆藏 + 维基文库 + 本地 TXT/EPUB 导入承担。
 
 ## 合规与边界
 

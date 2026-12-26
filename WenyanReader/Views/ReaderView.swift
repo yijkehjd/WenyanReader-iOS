@@ -14,8 +14,6 @@ struct ReaderView: View {
     @State private var showSpeech = false
     @State private var showAppearance = false
     @State private var showSearch = false
-    @State private var showMarks = false
-    @State private var markTarget: Paragraph?
     @State private var targetParagraph = -1
     @State private var message = ""
 
@@ -47,12 +45,13 @@ struct ReaderView: View {
                                        online: translationOnline[p.id] ?? false,
                                        theme: theme, fontSize: settings.fontSize,
                                        vertical: settings.verticalReading,
-                                       frame: settings.showFrame,
-                                       onSpeak: { playParagraph(p) },
-                                       onMark: { markTarget = p })
+                                       frame: settings.showFrame)
                         .id(p.id)
                     }
                     if !message.isEmpty { Text(message).font(.caption).foregroundColor(.secondary) }
+                    if player.isPlaying {
+                        Text("正在朗读 · \(player.status)").font(.caption).foregroundColor(.accentColor)
+                    }
                     Color.clear.frame(height: 90)
                 }
                 .padding()
@@ -72,15 +71,18 @@ struct ReaderView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Button { showCatalog = true } label: { Image(systemName: "list.bullet") }
-                Button { showSpeech = true } label: { Image(systemName: "play.circle") }
+                // 点击即自动开始连续朗读，不再需要先打开面板再点一次
+                Button { startListening() } label: {
+                    Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "play.circle")
+                }
                 Menu {
                     Button(currentBook.translationEnabled ? "关闭逐段译文" : "开启逐段译文") {
                         store.setTranslation(book.id, enabled: !currentBook.translationEnabled)
                         if currentBook.translationEnabled { loadTranslations() }
                     }
+                    Button("朗读设置与播放控制") { showSpeech = true }
                     Button("字体与主题") { showAppearance = true }
                     Button("全文检索（本地）") { showSearch = true }
-                    Button("书签与笔记") { showMarks = true }
                     Button(settings.verticalReading ? "切换横排阅读" : "切换竖排阅读") {
                         settings.verticalReading.toggle(); settings.save()
                     }
@@ -98,16 +100,6 @@ struct ReaderView: View {
                 chapterIndex = chapter
                 showSearch = false
             }
-        }
-        .sheet(isPresented: $showMarks) {
-            MarksPanel(book: book) { chapter, paragraph in
-                targetParagraph = paragraph
-                chapterIndex = chapter
-                showMarks = false
-            }
-        }
-        .sheet(item: $markTarget) { p in
-            NoteEditor(p: p, book: currentBook, chapterTitle: chapterTitle)
         }
     }
 
@@ -179,27 +171,18 @@ struct ReaderView: View {
         loadTranslations()
     }
 
-    // MARK: 朗读
+    // MARK: 朗读（点击即自动连续播放本章，从上次阅读位置起）
 
-    private func playParagraph(_ p: Paragraph) {
-        let emotion = GuwenPreprocessor.emotion(text: p.text, context: "")
-        let items = itemsFor(paragraph: p, emotion: emotion)
+    private func startListening() {
+        guard !paragraphs.isEmpty else { message = "本章暂无正文可朗读"; return }
+        let start = max(0, min(paragraphs.count - 1,
+                               currentBook.lastChapter == chapterIndex ? currentBook.lastParagraph : 0))
+        let items = buildSpeechItems(paragraphs: Array(paragraphs.suffix(from: start)),
+                                     translations: translations, chapterTitle: chapterTitle,
+                                     mode: settings.mode, display: { settings.display($0) })
+        guard !items.isEmpty else { message = "本章暂无正文可朗读"; return }
         player.play(items: items, rate: settings.speechRate)
-    }
-
-    private func itemsFor(paragraph p: Paragraph, emotion: Emotion) -> [SpeechItem] {
-        let mode = settings.mode
-        let translated = settings.display(translations[p.id] ?? LocalFallbackTranslation.translate(p.text))
-        let original = settings.display(p.text)
-        switch mode {
-        case .original:
-            return [SpeechItem(text: original, emotion: emotion, label: "\(chapterTitle) · 原文")]
-        case .translated:
-            return [SpeechItem(text: translated, emotion: emotion, label: "\(chapterTitle) · 译文")]
-        case .both:
-            return [SpeechItem(text: original, emotion: emotion, label: "\(chapterTitle) · 原文"),
-                    SpeechItem(text: translated, emotion: emotion, label: "\(chapterTitle) · 译文")]
-        }
+        message = "已自动开始朗读本章（\(items.count) 段），可在「朗读设置与播放控制」中暂停或切换"
     }
 
     private var catalogSheet: some View {
@@ -223,7 +206,30 @@ struct ReaderView: View {
     }
 }
 
-// MARK: - 段落块（支持竖排、简繁、版框、书签）
+/// 构造连续朗读片段（阅读器与朗读面板共用）
+private func buildSpeechItems(paragraphs: [Paragraph], translations: [String: String],
+                             chapterTitle: String, mode: SpeechMode,
+                             display: (String) -> String) -> [SpeechItem] {
+    var items: [SpeechItem] = []
+    for (i, p) in paragraphs.enumerated() {
+        let e = GuwenPreprocessor.emotion(text: p.text,
+            context: i > 0 ? paragraphs[i - 1].text : "")
+        let t = display(translations[p.id] ?? LocalFallbackTranslation.translate(p.text))
+        let o = display(p.text)
+        switch mode {
+        case .original:
+            items.append(SpeechItem(text: o, emotion: e, label: "\(chapterTitle) · \(i + 1)"))
+        case .translated:
+            items.append(SpeechItem(text: t, emotion: e, label: "\(chapterTitle) · 译文 \(i + 1)"))
+        case .both:
+            items.append(SpeechItem(text: o, emotion: e, label: "\(chapterTitle) · 原文 \(i + 1)"))
+            items.append(SpeechItem(text: t, emotion: e, label: "\(chapterTitle) · 译文 \(i + 1)"))
+        }
+    }
+    return items
+}
+
+// MARK: - 段落块（逐段译文常驻；已取消逐段朗读与书签/笔记）
 
 private struct ParagraphBlock: View {
     let p: Paragraph
@@ -235,8 +241,6 @@ private struct ParagraphBlock: View {
     let fontSize: Double
     let vertical: Bool
     let frame: Bool
-    let onSpeak: () -> Void
-    let onMark: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -256,13 +260,7 @@ private struct ParagraphBlock: View {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(Color(hex: "A8342A").opacity(frame ? 0.45 : 0), lineWidth: 1)
             )
-            HStack(spacing: 12) {
-                Button { onSpeak() } label: { Label("朗读本段", systemImage: "play.fill").font(.caption2) }
-                    .buttonStyle(.borderless)
-                Button { onMark() } label: { Label("书签/笔记", systemImage: "bookmark").font(.caption2) }
-                    .buttonStyle(.borderless)
-                Text("· \(p.index + 1)").font(.caption2).foregroundColor(Color(hex: theme.secondary))
-            }
+            Text("· \(p.index + 1)").font(.caption2).foregroundColor(Color(hex: theme.secondary))
             if translated {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
@@ -327,41 +325,7 @@ private struct VerticalText: View {
     }
 }
 
-// MARK: - 书签 / 笔记 / 全文检索
-
-private struct NoteEditor: View {
-    let p: Paragraph
-    let book: Book
-    let chapterTitle: String
-    @EnvironmentObject var store: LibraryStore
-    @Environment(\.dismiss) var dismiss
-    @State private var note = ""
-
-    var body: some View {
-        NavigationView {
-            Form {
-                Section(header: Text("摘录 · \(chapterTitle) 第\(p.index + 1)段")) {
-                    Text(p.text).font(.callout).foregroundColor(.secondary)
-                }
-                Section(header: Text("读书笔记（可留空，仅存本机）")) {
-                    TextEditor(text: $note).frame(height: 130)
-                }
-                Section {
-                    Button("保存书签与笔记") {
-                        let m = Mark(id: "m_" + (p.id + String(Date().timeIntervalSince1970)).sha1,
-                                     bookId: book.id, bookTitle: book.title,
-                                     chapterIdx: p.chapterIndex, pIdx: p.index,
-                                     excerpt: String(p.text.prefix(160)), note: note.trimmed)
-                        store.addMark(m)
-                        dismiss()
-                    }
-                }
-            }
-            .navigationTitle("书签与笔记")
-            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() } } }
-        }
-    }
-}
+// MARK: - 全文检索
 
 private struct SearchPanel: View {
     let book: Book
@@ -404,38 +368,7 @@ private struct SearchPanel: View {
     }
 }
 
-private struct MarksPanel: View {
-    let book: Book
-    let onJump: (Int, Int) -> Void
-    @EnvironmentObject var store: LibraryStore
-    @Environment(\.dismiss) var dismiss
-
-    private var marks: [Mark] { store.marks.filter { $0.bookId == book.id } }
-
-    var body: some View {
-        NavigationView {
-            List {
-                if marks.isEmpty { Text("本书还没有书签或笔记").font(.caption).foregroundColor(.secondary) }
-                ForEach(marks) { m in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Button { onJump(m.chapterIdx, m.pIdx) } label: {
-                            Text("第\(m.chapterIdx + 1)章 · 第\(m.pIdx + 1)段").font(.caption).foregroundColor(.accentColor)
-                        }.buttonStyle(.borderless)
-                        Text(m.excerpt).font(.callout).lineLimit(3)
-                        if !m.note.isEmpty { Text("笔记：\(m.note)").font(.caption).foregroundColor(.secondary) }
-                    }
-                    .swipeActions {
-                        Button(role: .destructive) { store.deleteMark(m.id) } label: { Label("删除", systemImage: "trash") }
-                    }
-                }
-            }
-            .navigationTitle("书签与笔记 · \(marks.count)")
-            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() } } }
-        }
-    }
-}
-
-// MARK: - 朗读与外观面板
+// MARK: - 朗读设置与外观面板
 
 private struct SpeechPanel: View {
     @EnvironmentObject var settings: AppSettings
@@ -457,7 +390,7 @@ private struct SpeechPanel: View {
                     HStack { Text("语速"); Slider(value: $settings.speechRate, in: 0.5...2.0, step: 0.05); Text(String(format: "%.2fx", settings.speechRate)).font(.caption) }
                 }
                 Section(header: Text("播放控制")) {
-                    Button("连续听书（从本章开头）") { playAll() }
+                    Button("重新播放本章（从开头）") { playAll() }
                     HStack {
                         Button("播放/继续") { if player.isPlaying { player.pause() } else { player.resume() } }
                         Spacer()
@@ -469,7 +402,7 @@ private struct SpeechPanel: View {
                     }.buttonStyle(.borderless)
                     Text(player.status).font(.caption).foregroundColor(.secondary)
                 }
-                Section(footer: Text("默认使用免 Key 的 Edge 神经语音（SSML 控制情感、停顿、重音与语调），失败自动回退系统语音；可在设置页切换第一梯队情感 TTS。")) {
+                Section(footer: Text("在线中文音色并发竞速、最多 3 秒必由系统语音起播；断网可用。可在设置页切换开源音色与第一梯队情感 TTS。")) {
                     if !note.isEmpty { Text(note).font(.caption) }
                 }
             }
@@ -479,21 +412,9 @@ private struct SpeechPanel: View {
     }
 
     private func playAll() {
-        let mode = settings.mode
-        var items: [SpeechItem] = []
-        for (i, p) in paragraphs.enumerated() {
-            let e = GuwenPreprocessor.emotion(text: p.text,
-                context: i > 0 ? paragraphs[i - 1].text : "")
-            let t = settings.display(translations[p.id] ?? LocalFallbackTranslation.translate(p.text))
-            let o = settings.display(p.text)
-            switch mode {
-            case .original: items.append(SpeechItem(text: o, emotion: e, label: "\(chapterTitle) · \(i + 1)"))
-            case .translated: items.append(SpeechItem(text: t, emotion: e, label: "\(chapterTitle) · 译文 \(i + 1)"))
-            case .both:
-                items.append(SpeechItem(text: o, emotion: e, label: "\(chapterTitle) · 原文 \(i + 1)"))
-                items.append(SpeechItem(text: t, emotion: e, label: "\(chapterTitle) · 译文 \(i + 1)"))
-            }
-        }
+        let items = buildSpeechItems(paragraphs: paragraphs, translations: translations,
+                                     chapterTitle: chapterTitle, mode: settings.mode,
+                                     display: settings.display)
         guard !items.isEmpty else { note = "本章暂无正文"; return }
         player.play(items: items, rate: settings.speechRate)
         note = "已加入 \(items.count) 个朗读片段，支持后台播放"

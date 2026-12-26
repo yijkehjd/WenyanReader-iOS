@@ -101,8 +101,9 @@ final class NetworkBookService {
         let hasZijin = enabled.contains(where: { $0.id == ZijinGujiService.sourceId })
         let hasClassic = enabled.contains(where: { $0.id == ClassicCatalogService.sourceId })
         let hasShidian = enabled.contains(where: { $0.id == ShidianGujiService.sourceId })
+        let hasGuWen = enabled.contains(where: { $0.id == GuWenService.sourceId })
         let attempted = legado.count + (hasWiki ? 1 : 0) + (hasOffline ? 1 : 0)
-            + (hasZijin ? 1 : 0) + (hasClassic ? 1 : 0) + (hasShidian ? 1 : 0)
+            + (hasZijin ? 1 : 0) + (hasClassic ? 1 : 0) + (hasShidian ? 1 : 0) + (hasGuWen ? 1 : 0)
 
         for s in legado {
             group.enter()
@@ -138,6 +139,13 @@ final class NetworkBookService {
         if hasShidian {
             group.enter()
             let items = ShidianGujiService.shared.search(key)
+            collect(items, !items.isEmpty)
+            if !items.isEmpty { markResponded() }
+            group.leave()
+        }
+        if hasGuWen {
+            group.enter()
+            let items = GuWenService.shared.search(key)
             collect(items, !items.isEmpty)
             if !items.isEmpty { markResponded() }
             group.leave()
@@ -283,6 +291,10 @@ final class NetworkBookService {
             ClassicCatalogService.shared.catalog(hit: hit, bookId: bookId, completion: completion)
             return
         }
+        if hit.sourceId == GuWenService.sourceId {
+            GuWenService.shared.catalog(hit: hit, bookId: bookId, completion: completion)
+            return
+        }
         guard let source = sources.first(where: { $0.id == hit.sourceId }) else {
             completion([Chapter(id: Chapter.pid(bookId, 0), bookId: bookId, index: 0, title: "正文", url: hit.bookUrl)])
             return
@@ -368,6 +380,12 @@ final class NetworkBookService {
         if chapter.url.hasPrefix("classic://") {
             ClassicCatalogService.shared.content(chapter: chapter) { texts in
                 completion(make(texts.isEmpty ? ["本章正文暂不可用，请稍后重试或切换书源。"] : texts))
+            }
+            return
+        }
+        if chapter.url.hasPrefix("guwen://") {
+            GuWenService.shared.content(chapter: chapter) { texts in
+                completion(make(texts))
             }
             return
         }

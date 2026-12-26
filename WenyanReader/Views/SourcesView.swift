@@ -59,7 +59,15 @@ struct SourcesView: View {
                         .swipeActions { Button(role: .destructive) { store.removeSource(s.id) } label: { Label("删除", systemImage: "trash") } }
                     }
                 }
-                Section(header: Text("官方古籍平台通道")) {
+                Section(header: Text("内置古籍库与官方平台通道")) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("中华古籍库 · 殆知阁").font(.subheadline)
+                        Text("已内置 \(GuWenService.shared.catalogCount) 部古籍书目索引（十藏 / 187 个子类）。仅存书名与分类，正文按需分页联网读取，保留原仓库署名，不打包任何正文。搜到后可直接加入书架、逐段译文与连续听书。")
+                            .font(.caption2).foregroundColor(.secondary)
+                        Button {
+                            if let url = URL(string: "https://github.com/lhw828/GuWen") { UIApplication.shared.open(url) }
+                        } label: { Label("打开中华古籍库开源仓库", systemImage: "safari") }
+                    }.padding(.vertical, 2)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("识典古籍 · 官方网页阅读").font(.subheadline)
                         Text("已内置 \(ShidianGujiService.shared.indexCount) 条公开搜索索引（含 \(ShidianGujiService.shared.bookCount) 部书名）。站内 5 万余部古籍的正文受整理版权与 robots 规则保护，不批量抓取；在 App 内搜到后一键跳转官方网页阅读。")
