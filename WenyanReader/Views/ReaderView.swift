@@ -47,7 +47,7 @@ struct ReaderView: View {
                                        theme: theme, fontSize: settings.fontSize,
                                        vertical: settings.verticalReading,
                                        frame: settings.showFrame,
-                                       onVisible: { recordProgress(p.index) })
+                                       onVisible: { _ in recordProgress(p.index) })
                         .id(p.id)
                     }
                     if !message.isEmpty { Text(message).font(.caption).foregroundColor(.secondary) }

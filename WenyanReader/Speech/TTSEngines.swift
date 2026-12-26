@@ -6,7 +6,7 @@ enum TTSPayload {
     case system(text: String, rate: Double, pitch: Double, pause: Double)
 }
 
-protocol TTSEngine {
+protocol TTSEngine: AnyObject {
     var name: String { get }
     func synthesize(text: String, emotion: Emotion, rate: Double, completion: @escaping (TTSPayload?) -> Void)
 }

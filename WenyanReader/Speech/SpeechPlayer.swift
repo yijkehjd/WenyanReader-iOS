@@ -260,7 +260,6 @@ enum SystemVoice {
             var score = 0
             // 增强音色优于默认合成音色
             if v.quality == .enhanced { score += 100 }
-            if v.quality == .premium { score += 120 }
             if let i = preferred.firstIndex(where: { v.language.hasPrefix($0) }) { score += 30 - i }
             let n = v.name.lowercased()
             if n.contains("tingting") || n.contains("ting-ting") { score += 12 }
