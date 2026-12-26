@@ -65,10 +65,10 @@ enum TranslationEngines {
     }
 }
 
-/// 实验性免费匿名通道：并行发起、任一通过质量门禁即返回、整体 9 秒硬上限。
-/// 默认不启用；仅在设置里手动切到该模式、且本机权威语料未命中时调用。
+/// 免费在线精译通道：并行发起、任一通过质量门禁即返回、整体 9 秒硬上限。
+/// 匿名接口有按 IP 限流（402/429），命中后冷却 70 秒快速退避，期间静默保留本机译文。
 final class FreeTranslationEngine: TranslationEngine {
-    let name = "在线匿名通道（Kilo / Pollinations）"
+    let name = "在线精译"
 
     private final class Channel {
         let name: String
@@ -78,34 +78,47 @@ final class FreeTranslationEngine: TranslationEngine {
         }
     }
     private var channels: [Channel] = []
+    private let lock = NSLock()
+    private var cooldownUntil: TimeInterval = 0
+
+    private var available: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return Date().timeIntervalSince1970 >= cooldownUntil
+    }
+    /// 匿名接口按 IP 限流：402/429 后冷却 70 秒，避免连珠炮式请求
+    private func noteLimited() {
+        lock.lock(); cooldownUntil = Date().timeIntervalSince1970 + 70; lock.unlock()
+    }
+    /// 把状态码回传给冷却判定
+    private func withLimitAwareness(_ r: (HTTPURLResponse?)) {
+        if let r = r, r.statusCode == 402 || r.statusCode == 429 || r.statusCode == 403 { noteLimited() }
+    }
 
     private init() {
-        channels.append(Channel("Kilo Gateway") { prompt, system, done in
-            HTTPClient.postJSON("https://ai-gateway.kilo.ai/api/v1/chat/completions",
-                                body: chatBody("nvidia/nemotron-3.5-lightning:free", system, prompt),
-                                timeout: 7) { d, r in
-                guard let r = r, (200...299).contains(r.statusCode) else { done(nil); return }
-                done(chatContent(d))
-            }
-        })
         channels.append(Channel("Pollinations OpenAI") { prompt, system, done in
             HTTPClient.postJSON("https://text.pollinations.ai/openai",
-                                body: chatBody("openai-fast", system, prompt), timeout: 7) { d, r in
-                guard let r = r, (200...299).contains(r.statusCode) else { done(nil); return }
+                                body: chatBody("openai-fast", system, prompt),
+                                headers: ["Referer": "https://wenyanreader.app"], timeout: 9) { d, r in
+                guard let d = d, let r = r, (200...299).contains(r.statusCode) else {
+                    self.withLimitAwareness(r); done(nil); return
+                }
                 done(chatContent(d))
             }
         })
-        channels.append(Channel("Pollinations Classic") { prompt, system, done in
-            let p = (system + "\n" + prompt).addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? prompt
-            HTTPClient.text("https://text.pollinations.ai/\(p)", timeout: 7) { s in
-                guard let s = s, !s.contains("Payment Required"), !s.trimmed.isEmpty else { done(nil); return }
-                done(TranslationEngines.clean(s))
+        channels.append(Channel("Kilo Gateway") { prompt, system, done in
+            HTTPClient.postJSON("https://ai-gateway.kilo.ai/api/v1/chat/completions",
+                                body: chatBody("nvidia/nemotron-3.5-lightning:free", system, prompt), timeout: 8) { d, r in
+                guard let d = d, let r = r, (200...299).contains(r.statusCode) else {
+                    self.withLimitAwareness(r); done(nil); return
+                }
+                done(chatContent(d))
             }
         })
     }
     static let shared = FreeTranslationEngine()
 
     func translate(text: String, context: String, completion: @escaping (String?) -> Void) {
+        guard available else { completion(nil); return }
         let prompt = TranslationEngines.prompt(text: text, context: context)
         let system = TranslationEngines.systemPrompt
         let lock = NSLock()
@@ -164,12 +177,12 @@ final class TranslationService {
     private let lock = NSLock()
     private var inflight: Set<String> = []
 
-    /// corpus（默认）= 只用权威语料与本机规则，绝不调用小模型，避免乱译；
-    /// free = 实验性免费通道；custom = 用户自填 Key 的高质量精译。
+    /// corpus（默认）= 权威语料优先，未命中段落用免费在线大模型异步精译增强；
+    /// offline = 仅本机语料与规则，完全离线；custom = 用户自填 Key 的高质量精译。
     private var engine: TranslationEngine? {
         let s = AppSettings.shared
         if s.translationMode == "custom" && s.customTranslationReady { return CustomTranslationEngine.shared }
-        if s.translationMode == "free" { return FreeTranslationEngine.shared }
+        if s.translationMode == "corpus", s.onlineEnhance { return FreeTranslationEngine.shared }
         return nil
     }
 

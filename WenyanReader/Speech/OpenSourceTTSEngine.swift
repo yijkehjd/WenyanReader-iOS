@@ -47,7 +47,7 @@ final class OpenSourceTTSEngine: TTSEngine {
 
     func synthesize(text: String, emotion: Emotion, rate: Double, completion: @escaping (TTSPayload?) -> Void) {
         let s = AppSettings.shared
-        guard s.openTTSEnabled, available else { completion(nil); return }
+        guard s.voiceMode == "open", available else { completion(nil); return }
         let speech = GuwenPreprocessor.speechText(for: GuwenPreprocessor.punctuate(text))
         let clipped = String(speech.prefix(700))
         guard clipped.trimmed.nonEmpty else { completion(nil); return }

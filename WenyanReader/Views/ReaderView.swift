@@ -16,6 +16,7 @@ struct ReaderView: View {
     @State private var showSearch = false
     @State private var targetParagraph = -1
     @State private var message = ""
+    @State private var lastSeenParagraph = -1
 
     init(book: Book, startChapter: Int = -1) {
         self.book = book
@@ -45,7 +46,8 @@ struct ReaderView: View {
                                        online: translationOnline[p.id] ?? false,
                                        theme: theme, fontSize: settings.fontSize,
                                        vertical: settings.verticalReading,
-                                       frame: settings.showFrame)
+                                       frame: settings.showFrame,
+                                       onVisible: { recordProgress(p.index) })
                         .id(p.id)
                     }
                     if !message.isEmpty { Text(message).font(.caption).foregroundColor(.secondary) }
@@ -71,6 +73,12 @@ struct ReaderView: View {
             }
             .onChange(of: currentBook.translationEnabled) { enabled in
                 if enabled { loadTranslations() }
+            }
+        }
+        // 播放中显示悬浮控制条：当前段、所用声音、暂停/停止
+        .safeAreaInset(edge: .bottom) {
+            if player.isPlaying {
+                SpeechFloatingBar()
             }
         }
         .navigationTitle(currentBook.title)
@@ -99,7 +107,7 @@ struct ReaderView: View {
         }
         .sheet(isPresented: $showCatalog) { catalogSheet }
         .sheet(isPresented: $showSpeech) { SpeechPanel(book: book, paragraphs: paragraphs, translations: translations,
-                                                       chapterTitle: chapterTitle) }
+                                                       chapterTitle: chapterTitle, chapterIndex: chapterIndex) }
         .sheet(isPresented: $showAppearance) { AppearancePanel() }
         .sheet(isPresented: $showSearch) {
             SearchPanel(book: book) { chapter, paragraph in
@@ -111,6 +119,13 @@ struct ReaderView: View {
     }
 
     // MARK: 数据加载
+
+    /// 段落进入可视区即记录阅读进度（朗读断点续播、重新打开时定位都依赖它）
+    private func recordProgress(_ paragraphIndex: Int) {
+        guard paragraphIndex != lastSeenParagraph, paragraphIndex >= 0 else { return }
+        lastSeenParagraph = paragraphIndex
+        store.setProgress(bookId: book.id, chapter: chapterIndex, paragraph: paragraphIndex)
+    }
 
     private func load(proxy: ScrollViewProxy?) {
         let cs = chapters
@@ -189,7 +204,8 @@ struct ReaderView: View {
                                      mode: settings.mode, display: { settings.display($0) })
         guard !items.isEmpty else { message = "本章暂无正文可朗读"; return }
         player.play(items: items, rate: settings.speechRate)
-        message = "已自动开始朗读本章（\(items.count) 段），可在「朗读设置与播放控制」中暂停或切换"
+        message = start > 0 ? "已从第 \(start + 1) 段（上次阅读位置）开始连续朗读"
+                            : "已自动开始连续朗读本章（\(items.count) 段）"
     }
 
     private var catalogSheet: some View {
@@ -248,6 +264,7 @@ private struct ParagraphBlock: View {
     let fontSize: Double
     let vertical: Bool
     let frame: Bool
+    var onVisible: (Int) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -272,10 +289,10 @@ private struct ParagraphBlock: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Rectangle().fill(Color.accentColor).frame(width: 3, height: 12)
-                        Text(online ? "现代汉语译文 · 在线精译" : "现代汉语译文 · 本机即时")
+                        Text(online ? "现代汉语译文 · 在线精译" : "现代汉语译文 · 本机初译")
                             .font(.caption).foregroundColor(.accentColor)
                         Spacer()
-                        Text(online ? "已缓存" : "离线可用").font(.caption2).foregroundColor(.secondary)
+                        Text(online ? "已缓存" : "在线精译稍后自动升级").font(.caption2).foregroundColor(.secondary)
                     }
                     Text(translation ?? "正在准备本机译文…")
                         .font(.system(size: fontSize - 2))
@@ -288,6 +305,42 @@ private struct ParagraphBlock: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }
+        .onAppear { onVisible(p.index) }
+    }
+}
+
+/// 悬浮播放条：朗读中常驻底部，显示当前段与所用声音，可暂停 / 继续 / 停止
+private struct SpeechFloatingBar: View {
+    @EnvironmentObject var player: SpeechPlayer
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "waveform")
+                .foregroundColor(.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(player.currentLabel)
+                    .font(.caption).lineLimit(1)
+                Text("\(player.engineName) · \(player.status)")
+                    .font(.caption2).foregroundColor(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button {
+                if player.isPlaying { player.pause() } else { player.resume() }
+            } label: {
+                Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.title2)
+            }
+            Button {
+                player.stop()
+            } label: {
+                Image(systemName: "stop.circle.fill")
+                    .font(.title2)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 10)
     }
 }
 
@@ -384,6 +437,7 @@ private struct SpeechPanel: View {
     let paragraphs: [Paragraph]
     let translations: [String: String]
     let chapterTitle: String
+    let chapterIndex: Int
     @Environment(\.dismiss) var dismiss
     @State private var note = ""
 
@@ -397,7 +451,18 @@ private struct SpeechPanel: View {
                     HStack { Text("语速"); Slider(value: $settings.speechRate, in: 0.5...2.0, step: 0.05); Text(String(format: "%.2fx", settings.speechRate)).font(.caption) }
                 }
                 Section(header: Text("播放控制")) {
-                    Button("重新播放本章（从开头）") { playAll() }
+                    Button("从上次阅读位置连续播放") {
+                        let start = max(0, min(paragraphs.count - 1,
+                                               book.lastChapter == chapterIndex ? book.lastParagraph : 0))
+                        let items = buildSpeechItems(paragraphs: Array(paragraphs.suffix(from: start)),
+                                                     translations: translations,
+                                                     chapterTitle: chapterTitle, mode: settings.mode,
+                                                     display: settings.display)
+                        guard !items.isEmpty else { note = "本章暂无正文"; return }
+                        player.play(items: items, rate: settings.speechRate, from: 0)
+                        note = start > 0 ? "已从第 \(start + 1) 段开始播放" : "已从头开始播放"
+                    }
+                    Button("从头播放本章") { playAll() }
                     HStack {
                         Button("播放/继续") { if player.isPlaying { player.pause() } else { player.resume() } }
                         Spacer()

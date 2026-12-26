@@ -9,11 +9,14 @@ struct SettingsView: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("翻译引擎"), footer: Text("默认「权威语料优先」：内置 CCTC（MIT）、NiuTrans Classical-Modern、BangBOOM/Classical-Chinese 的句子级古译今对照，命中即用人工整理译文，零 Key、离线、即时返回；并按书名按需扩展 96 万句平行语料。匿名小模型通道翻译不准，已默认停用（可手动开启，且加了质量门禁）。填入 Key 可切换自定义大模型精译。")) {
+                Section(header: Text("翻译引擎"), footer: Text("默认「权威语料优先」：内置 CCTC（MIT）、NiuTrans Classical-Modern、BangBOOM/Classical-Chinese 共 8.6 万组句子级古译今对照，命中即用人工整理译文，零 Key、离线、即时返回。语料未命中的段落先显示本机初译，随后由免费在线大模型异步精译并自动替换（带质量门禁，限流时静默保留本机译文）。想要完全不出网可关闭「在线精译增强」。")) {
                     Picker("引擎", selection: $settings.translationMode) {
                         Text("权威语料优先（推荐）").tag("corpus")
-                        Text("实验性免费匿名通道").tag("free")
+                        Text("仅本机语料（完全离线）").tag("offline")
                         Text("自定义 OpenAI 兼容").tag("custom")
+                    }
+                    if settings.translationMode == "corpus" {
+                        Toggle("在线精译增强（免费、无需 Key）", isOn: $settings.onlineEnhance)
                     }
                     HStack {
                         Text("已内置权威对照"); Spacer()
@@ -30,18 +33,31 @@ struct SettingsView: View {
                     }
                 }
 
-                Section(header: Text("开源中文语音"), footer: Text("内置开源中文音色（Kokoro-82M-v1.1-zh / Apache-2.0、MeloTTS / MIT）的免 Key 公开推理通道。演示服务休眠或超时会自动快速降级到 Edge 神经语音与 iOS 系统增强音色，不影响朗读。")) {
-                    Toggle("优先使用开源中文音色", isOn: $settings.openTTSEnabled)
-                    Picker("开源音色", selection: $settings.openVoice) {
-                        ForEach(OpenSourceVoices.all, id: \.id) { v in
-                            Text("\(v.name) · \(v.detail)").tag(v.id)
+                Section(header: Text("朗读声音"), footer: Text("想用微软音色：首选声音选「微软 Edge 音色」，再在下面挑一个音色即可（晓晓最自然，云希适合旁白，云健热血，云扬像新闻播音）。所有在线声音失败时自动回退 iOS 系统增强语音，断网也能朗读。")) {
+                    Picker("首选声音", selection: $settings.voiceMode) {
+                        Text("微软 Edge 音色（推荐）").tag("edge")
+                        Text("开源中文音色（Kokoro / MeloTTS）").tag("open")
+                        Text("iOS 系统语音（离线）").tag("system")
+                    }
+                    if settings.voiceMode == "edge" {
+                        Picker("Edge 音色", selection: $settings.edgeVoice) {
+                            ForEach(EdgeVoices.all, id: \.id) { v in
+                                Text("\(v.name) · \(v.detail)").tag(v.id)
+                            }
                         }
-                    }.disabled(!settings.openTTSEnabled)
+                    }
+                    if settings.voiceMode == "open" {
+                        Picker("开源音色", selection: $settings.openVoice) {
+                            ForEach(OpenSourceVoices.all, id: \.id) { v in
+                                Text("\(v.name) · \(v.detail)").tag(v.id)
+                            }
+                        }
+                    }
                 }
 
-                Section(header: Text("朗读引擎"), footer: Text("内置 claude-awake-speak（MIT）整理的 8 种微软官方中文音色，按音色自动匹配 express-as 风格（小说旁白 / 体育解说 / 新闻播报 / 诗词朗读等），配合 SSML 情感、停顿、重音与语调控制；方言音色自动省略风格标签以免合成失败。断网或失败回退 iOS 系统增强中文语音。填入 Key 可切换 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等情感 TTS。")) {
-                    Picker("引擎", selection: $settings.ttsMode) {
-                        Text("Edge 神经语音（免费）").tag("edge")
+                Section(header: Text("进阶：自定义情感 TTS（可选）"), footer: Text("不填 Key 时用上面的内置声音即可。填入 Key 可切换 ElevenLabs、豆包语音、MiniMax Speech、Qwen3-TTS 等情感 TTS，无需重新编译。")) {
+                    Picker("进阶引擎", selection: $settings.ttsMode) {
+                        Text("使用内置声音").tag("builtin")
                         Text("自定义情感 TTS").tag("custom")
                     }
                     if settings.ttsMode == "custom" {
@@ -53,12 +69,6 @@ struct SettingsView: View {
                         TextField("Base URL", text: $settings.ttsBaseURL).keyboardType(.URL).autocapitalization(.none)
                         TextField("模型名", text: $settings.ttsModel).autocapitalization(.none)
                         TextField("音色 ID / Voice", text: $settings.ttsVoice).autocapitalization(.none)
-                    } else {
-                        Picker("Edge 音色", selection: $settings.edgeVoice) {
-                            ForEach(EdgeVoices.all, id: \.id) { v in
-                                Text("\(v.name) · \(v.detail)").tag(v.id)
-                            }
-                        }
                     }
                 }
 

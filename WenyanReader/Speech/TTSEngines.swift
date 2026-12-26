@@ -245,34 +245,69 @@ private final class TTSOnce {
     }
 }
 
-/// TTS 调度：在线引擎并发竞速 + 硬超时系统语音兜底。
-/// 旧版串行链会依次等待每个在线引擎的完整超时（累计可达 40 秒以上），
-/// 表现为「点了朗读没反应」；现在任何在线通道成功即刻出声，最多 3 秒必由系统语音起播。
+/// TTS 调度：首选引擎先发（1.2 秒优先窗口），其余在线引擎并发竞速，3 秒硬超时系统语音兜底。
+/// 「粘性引擎」：第一个成功的在线引擎会在后续段落优先使用，音色一致且省去每段重新竞速；
+/// 失败一次即解除粘性，重新竞速。配合 SpeechPlayer 的预取，段与段之间没有可感知的停顿。
 final class TTSService {
     static let shared = TTSService()
+    private let lock = NSLock()
+    private var sticky: TTSEngine?
+    private var engineName = "iOS 系统语音"
 
-    private func onlineEngines() -> [TTSEngine] {
+    /// 按用户选择的声音模式构建引擎链
+    private func chain() -> [TTSEngine] {
         let s = AppSettings.shared
         var list: [TTSEngine] = []
-        if s.ttsMode == "custom" && s.customTTSReady { list.append(CustomHTTPTTSEngine.shared) }
-        if s.openTTSEnabled { list.append(OpenSourceTTSEngine.shared) }
-        if s.ttsMode != "custom" || !s.customTTSReady {
+        if s.ttsMode == "custom", s.customTTSReady { list.append(CustomHTTPTTSEngine.shared) }
+        switch s.voiceMode {
+        case "open":
+            list.append(OpenSourceTTSEngine.shared)
+            list.append(EdgeTTSEngine.shared)
+        case "system":
+            return list
+        default: // edge（默认）
             list.append(EdgeTTSEngine.shared)
             list.append(PollinationsAudioTTSEngine.shared)
         }
         return list
     }
 
+    func currentEngineName() -> String {
+        lock.lock(); defer { lock.unlock() }
+        return engineName
+    }
+
     func synthesize(text: String, emotion: Emotion, rate: Double, completion: @escaping (TTSPayload?) -> Void) {
         let once = TTSOnce(completion)
         let fallback = {
+            self.lock.lock(); self.engineName = "iOS 系统语音"; self.sticky = nil; self.lock.unlock()
             SystemTTSEngine.shared.synthesize(text: text, emotion: emotion, rate: rate) { once.finish($0) }
         }
-        let engines = onlineEngines()
+        var engines = chain()
+        lock.lock(); let st = sticky; lock.unlock()
+        if let st = st, let i = engines.firstIndex(where: { $0 === st }) {
+            engines.remove(at: i)
+            engines.insert(st, at: 0)
+        }
         if engines.isEmpty { fallback(); return }
-        for e in engines {
+        func fire(_ e: TTSEngine) {
             e.synthesize(text: text, emotion: emotion, rate: rate) { payload in
-                if let p = payload { once.finish(p) }
+                guard let payload = payload else {
+                    // 首选（粘性）引擎失败即解除偏好，下一段重新竞速
+                    self.lock.lock()
+                    if self.sticky === e { self.sticky = nil }
+                    self.lock.unlock()
+                    return
+                }
+                self.lock.lock(); self.sticky = e; self.engineName = e.name; self.lock.unlock()
+                once.finish(payload)
+            }
+        }
+        fire(engines[0])
+        if engines.count > 1 {
+            let rest = Array(engines.dropFirst())
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1.2) {
+                for e in rest { fire(e) }
             }
         }
         // 在线服务不可达 / 排队时，3 秒后用离线系统语音立即起播，绝不空等

@@ -21,14 +21,17 @@ final class AppSettings: ObservableObject {
     @Published var ttsModel: String
     @Published var ttsVoice: String
 
+    // 朗读：声音模式 edge = 微软 Edge 官方音色（默认）；open = 开源中文音色；system = iOS 系统语音
+    @Published var voiceMode: String
+    // 语料未命中时，用免费在线大模型异步精译增强（默认开）
+    @Published var onlineEnhance: Bool
+
     // 阅读与朗读偏好
     @Published var fontSize: Double
     @Published var theme: Int
     @Published var speechMode: Int
     @Published var speechRate: Double
     @Published var edgeVoice: String
-    // 开源中文语音（Kokoro / MeloTTS 公开音色）
-    @Published var openTTSEnabled: Bool
     @Published var openVoice: String
     // 借鉴子衿古籍阅读器：竖排、简繁、版框界栏
     @Published var verticalReading: Bool
@@ -42,18 +45,21 @@ final class AppSettings: ObservableObject {
         translationKey = d.string(forKey: "tr_key") ?? ""
         translationBaseURL = d.string(forKey: "tr_base") ?? "https://api.openai.com/v1"
         translationModel = d.string(forKey: "tr_model") ?? "gpt-4o-mini"
-        ttsMode = d.string(forKey: "tts_mode") ?? "edge"
+        // 旧版 ttsMode "edge" → "builtin"
+        let savedTTS = d.string(forKey: "tts_mode") ?? "builtin"
+        ttsMode = savedTTS == "edge" ? "builtin" : savedTTS
         ttsProvider = d.string(forKey: "tts_provider") ?? "elevenlabs"
         ttsKey = d.string(forKey: "tts_key") ?? ""
         ttsBaseURL = d.string(forKey: "tts_base") ?? "https://api.elevenlabs.io/v1"
         ttsModel = d.string(forKey: "tts_model") ?? "eleven_multilingual_v2"
         ttsVoice = d.string(forKey: "tts_voice") ?? ""
+        voiceMode = d.string(forKey: "voice_mode") ?? "edge"
+        onlineEnhance = d.object(forKey: "online_enhance") as? Bool ?? true
         fontSize = d.object(forKey: "font_size") as? Double ?? 19
         theme = d.object(forKey: "theme") as? Int ?? 0
         speechMode = d.object(forKey: "speech_mode") as? Int ?? 0
         speechRate = d.object(forKey: "speech_rate") as? Double ?? 1.0
         edgeVoice = d.string(forKey: "edge_voice") ?? EdgeVoices.defaultId
-        openTTSEnabled = d.object(forKey: "open_tts_enabled") as? Bool ?? true
         openVoice = d.string(forKey: "open_voice") ?? "zf_001"
         verticalReading = d.object(forKey: "vertical_reading") as? Bool ?? false
         scriptMode = d.object(forKey: "script_mode") as? Int ?? 0
@@ -76,7 +82,8 @@ final class AppSettings: ObservableObject {
         d.set(speechMode, forKey: "speech_mode")
         d.set(speechRate, forKey: "speech_rate")
         d.set(edgeVoice, forKey: "edge_voice")
-        d.set(openTTSEnabled, forKey: "open_tts_enabled")
+        d.set(voiceMode, forKey: "voice_mode")
+        d.set(onlineEnhance, forKey: "online_enhance")
         d.set(openVoice, forKey: "open_voice")
         d.set(verticalReading, forKey: "vertical_reading")
         d.set(scriptMode, forKey: "script_mode")
