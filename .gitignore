@@ -5,7 +5,7 @@ build/
 Payload/
 *.ipa
 build.log
-Info.plist
+/Info.plist
 .DS_Store
 xcuserdata/
 
