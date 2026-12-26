@@ -38,21 +38,21 @@ jobs:
       - name: Build unsigned .app
         run: |
           set -o pipefail
-          DERIVED="$RUNNER_TEMP/derived"
+          SYM="$RUNNER_TEMP/symroot"
           xcodebuild \
             -project WenyanReader.xcodeproj \
             -target WenyanReader \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath "$DERIVED" \
+            SYMROOT="$SYM" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             ENABLE_BITCODE=NO \
             clean build 2>&1 | tee build.log
-          APP="$DERIVED/Build/Products/Release-iphoneos/WenyanReader.app"
+          APP="$SYM/Release-iphoneos/WenyanReader.app"
           test -d "$APP" || { echo "::error::.app not produced"; exit 1; }
           echo "APP_PATH=$APP" >> "$GITHUB_ENV"
         shell: bash

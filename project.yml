@@ -34,23 +34,25 @@ targets:
           SWIFT_COMPILATION_MODE: wholemodule
         Debug:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
-    infoPlist:
-      CFBundleDisplayName: 文言阅
-      CFBundleName: WenyanReader
-      CFBundleExecutable: $(EXECUTABLE_NAME)
-      CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
-      CFBundlePackageType: APPL
-      CFBundleVersion: "1"
-      CFBundleShortVersionString: "1.0.0"
-      LSRequiresIPhoneOS: true
-      ITSAppUsesNonExemptEncryption: false
-      UIBackgroundModes:
-        - audio
-      UISupportedInterfaceOrientations:
-        - UIInterfaceOrientationPortrait
-        - UIInterfaceOrientationLandscapeLeft
-        - UIInterfaceOrientationLandscapeRight
-      NSAppTransportSecurity:
-        NSAllowsArbitraryLoads: true
-      UIFileSharingEnabled: true
-      LSSupportsOpeningDocumentsInPlace: true
+    info:
+      path: Supporting/Info.plist
+      properties:
+        CFBundleDisplayName: 文言阅
+        CFBundleName: WenyanReader
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundlePackageType: APPL
+        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.0.0"
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - audio
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
