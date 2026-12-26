@@ -25,6 +25,7 @@ targets:
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
         ENABLE_BITCODE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         OTHER_LDFLAGS: "-lsqlite3"
         CLANG_ENABLE_MODULES: YES
         IPHONEOS_DEPLOYMENT_TARGET: "15.0"
@@ -56,3 +57,10 @@ targets:
           NSAllowsArbitraryLoads: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        CFBundleIcons:
+          CFBundlePrimaryIcon:
+            CFBundleIconFiles:
+              - AppIcon60x60
+              - AppIcon76x76
+              - AppIcon83.5x83.5
+            UIPrerenderedIcon: true

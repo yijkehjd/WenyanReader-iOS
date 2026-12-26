@@ -14,7 +14,12 @@ enum BuiltinSources {
     static let offlineId = "builtin-offline"
 
     /// 公开书源订阅地址（含 CDN 镜像 / 备用站点）
+    /// yck-novel 与 lifves v2 为 Legado 新版规则，lifves v1 为老式扁平规则，解析器均兼容
     static let subscriptions: [String] = [
+        "https://liufuyou.github.io/read/sources/yck-novel.json",
+        "https://www.lifves.com/api/v2/booksource/list",
+        "https://www.lifves.com/api/v1/booksource/list",
+        "https://lifves.com/api/v2/booksource/list",
         "https://cdn.jsdelivr.net/gh/tickmao/Novel@master/sources/legado/full.json",
         "https://fastly.jsdelivr.net/gh/tickmao/Novel@master/sources/legado/full.json",
         "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/full.json",
@@ -33,6 +38,13 @@ enum BuiltinSources {
                        tocList: "$.parse.sections[*]", tocName: "$.line",
                        contentRule: "$.parse.text.*", headers: [:], healthy: true,
                        lastCheck: Date().timeIntervalSince1970),
+            BookSource(id: ZijinGujiService.sourceId, name: ZijinGujiService.sourceName,
+                       url: "https://guji.wuyunliuqi.top",
+                       group: "内置·公版", enabled: true, searchUrl: "zijin-catalog",
+                       searchList: "$.books[*]", searchName: "$.title",
+                       tocList: "$.chapters[*]", tocName: "$.title",
+                       contentRule: "$.chapters[*].blocks[*].main", headers: [:], healthy: true,
+                       lastCheck: Date().timeIntervalSince1970),
             BookSource(id: offlineId, name: "公版古籍·离线书库", url: "local://public-domain",
                        group: "内置·公版", enabled: true, searchUrl: "offline-catalog",
                        searchList: "", searchName: "", tocList: "", tocName: "",
@@ -41,7 +53,8 @@ enum BuiltinSources {
         ]
     }
 
-    /// Legado 风格 JSON 书源解析（兼容数组 / {data:[]} / 单对象）
+    /// Legado 风格 JSON 书源解析。
+    /// 兼容：数组 / {data:[]} / 单对象；新版规则组（字典或 JSON 字符串）/ 老式扁平字段；脚本源一律过滤。
     static func parseSources(_ data: Data) -> [BookSource] {
         guard let json = try? JSONSerialization.jsonObject(with: data, options: []) else { return [] }
         var arr: [[String: Any]] = []
@@ -58,31 +71,34 @@ enum BuiltinSources {
             // 安全：含脚本的高风险源直接过滤
             if RuleSafety.containsScript(raw) { continue }
             let url = d["bookSourceUrl"] as? String ?? d["sourceUrl"] as? String ?? ""
-            guard url.nonEmpty else { continue }
+            guard url.nonEmpty, url.hasPrefix("http") else { continue }
             let name = d["bookSourceName"] as? String ?? d["sourceName"] as? String ?? "未命名书源"
-            let searchUrl = d["searchUrl"] as? String ?? ""
+            // 新版 searchUrl；老式为 ruleSearchUrl，"-" 表示该源不提供搜索
+            var searchUrl = d["searchUrl"] as? String ?? d["ruleSearchUrl"] as? String ?? ""
+            if ["-", "null", "none"].contains(searchUrl.trimmed.lowercased()) { searchUrl = "" }
             guard searchUrl.nonEmpty else { continue }
-            let sr = d["ruleSearch"] as? [String: Any] ?? [:]
-            let tr = d["ruleToc"] as? [String: Any] ?? [:]
-            let cr = d["ruleContent"] as? [String: Any] ?? [:]
+            let sr = ruleDict(d["ruleSearch"])
+            let tr = ruleDict(d["ruleToc"])
+            let cr = ruleDict(d["ruleContent"])
             var headers: [String: String] = [:]
             if let h = d["header"] as? [String: String] { headers = h }
             else if let h = d["header"] as? String, let hd = h.data(using: .utf8),
                     let obj = (try? JSONSerialization.jsonObject(with: hd)) as? [String: String] { headers = obj }
+            else if let ua = d["httpUserAgent"] as? String, ua.nonEmpty { headers["User-Agent"] = ua }
             let s = BookSource(
                 id: "s_" + url.sha1, name: name, url: url,
                 group: d["bookSourceGroup"] as? String ?? "网络订阅",
                 enabled: (d["enabled"] as? Bool) ?? ((d["enable"] as? Bool) ?? true),
                 searchUrl: searchUrl,
-                searchList: ruleString(sr["bookList"]),
-                searchName: ruleString(sr["name"]),
-                searchAuthor: ruleString(sr["author"]),
-                searchIntro: ruleString(sr["intro"]),
-                searchBookUrl: ruleString(sr["bookUrl"]),
-                tocList: ruleString(tr["chapterList"]),
-                tocName: ruleString(tr["chapterName"]),
-                tocUrl: ruleString(tr["chapterUrl"]),
-                contentRule: ruleString(cr["content"]),
+                searchList: pick([ruleString(sr["bookList"]), ruleString(d["ruleSearchList"])]),
+                searchName: pick([ruleString(sr["name"]), ruleString(d["ruleSearchName"])]),
+                searchAuthor: pick([ruleString(sr["author"]), ruleString(d["ruleSearchAuthor"])]),
+                searchIntro: pick([ruleString(sr["intro"]), ruleString(d["ruleIntroduce"])]),
+                searchBookUrl: pick([ruleString(sr["bookUrl"]), ruleString(d["ruleSearchNoteUrl"])]),
+                tocList: pick([ruleString(tr["chapterList"]), ruleString(d["ruleChapterList"])]),
+                tocName: pick([ruleString(tr["chapterName"]), ruleString(d["ruleChapterName"])]),
+                tocUrl: pick([ruleString(tr["chapterUrl"]), ruleString(d["ruleChapterUrl"])]),
+                contentRule: pick([ruleString(cr["content"]), ruleString(d["ruleBookContent"])]),
                 headers: headers, healthy: true,
                 lastCheck: Date().timeIntervalSince1970, rawJSON: raw)
             out.append(s)
@@ -90,14 +106,57 @@ enum BuiltinSources {
         return out
     }
 
+    /// 新版 Legado 把 ruleSearch/ruleToc/ruleContent 序列化成 JSON 字符串；
+    /// 容错把字符串里的裸换行/制表符还原成转义后再解析，绝不执行任何脚本。
+    private static func ruleDict(_ v: Any?) -> [String: Any] {
+        if let d = v as? [String: Any] { return d }
+        guard let s = v as? String, s.trimmed.hasPrefix("{"), !RuleSafety.containsScript(s) else { return [:] }
+        var t = s.trimmed
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+            .replacingOccurrences(of: "\t", with: "\\t")
+        if let d = t.data(using: .utf8),
+           let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { return o }
+        // 少数导出把引号写成中文引号或带尾随逗号，做最后一层宽松修正
+        t = t.replacingOccurrences(of: "，", with: ",").replacingOccurrences(of: ",}", with: "}")
+        if let d = t.data(using: .utf8),
+           let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { return o }
+        return [:]
+    }
+
     private static func ruleString(_ v: Any?) -> String {
-        if let s = v as? String { return s }
+        if let s = v as? String { return normalizeRule(s) }
         if let d = v as? [String: Any] {
             for k in ["css", "path", "rule", "text", "xpath", "jsonPath", "value"] {
-                if let s = d[k] as? String { return s }
+                if let s = d[k] as? String { return normalizeRule(s) }
             }
         }
         return ""
+    }
+
+    private static func pick(_ values: [String]) -> String {
+        for v in values where v.nonEmpty { return v }
+        return ""
+    }
+
+    /// 老式规则归一化：@JSon:$..x&&$..y → $..x；单竖线备选 | → ||；不动 ## 正则段
+    private static func normalizeRule(_ raw: String) -> String {
+        var r = raw.trimmed
+        if r.isEmpty { return "" }
+        if let range = r.range(of: "@JSon:", options: .caseInsensitive) {
+            r = String(r[range.upperBound...])
+            if let amp = r.range(of: "&&") { r = String(r[..<amp.lowerBound]) }
+            r = r.trimmed
+            if !r.hasPrefix("$") { r = "$" + r }
+        }
+        let segs = r.components(separatedBy: "##")
+        var base = segs.first ?? r
+        if base.contains("|") {
+            base = base.replacingOccurrences(of: "||", with: "\u{0001}")
+                       .replacingOccurrences(of: "|", with: "||")
+                       .replacingOccurrences(of: "\u{0001}", with: "||")
+        }
+        return ([base] + Array(segs.dropFirst())).joined(separator: "##")
     }
 
     // MARK: - 公有领域离线书库（断网兜底，非盗版内容）

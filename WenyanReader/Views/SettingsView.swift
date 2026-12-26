@@ -56,6 +56,13 @@ struct SettingsView: View {
                     Picker("主题", selection: $settings.theme) {
                         ForEach(ReadingTheme.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
                     }
+                    Toggle("右起竖排阅读", isOn: $settings.verticalReading)
+                    Picker("简繁显示", selection: $settings.scriptMode) {
+                        Text("原貌").tag(0)
+                        Text("简体").tag(1)
+                        Text("繁体").tag(2)
+                    }.pickerStyle(.segmented)
+                    Toggle("版框界栏（朱丝栏）", isOn: $settings.showFrame)
                 }
 
                 Section {

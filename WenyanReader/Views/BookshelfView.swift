@@ -3,12 +3,21 @@ import SwiftUI
 struct BookshelfView: View {
     @EnvironmentObject var store: LibraryStore
     @State private var showAdd = false
+    @State private var showMarks = false
+    @State private var showSearch = false
+    @State private var readerBook: Book?
+    @State private var readerChapter = 0
+    @State private var navigateReader = false
 
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 16)]
 
     var body: some View {
         NavigationView {
             VStack(spacing: 0) {
+                if let b = readerBook {
+                    NavigationLink(destination: ReaderView(book: b, startChapter: readerChapter),
+                                   isActive: $navigateReader) { EmptyView() }.hidden()
+                }
                 if !store.status.isEmpty || store.bootstrapping {
                     HStack(spacing: 8) {
                         if store.bootstrapping { ProgressView().scaleEffect(0.8) }
@@ -46,7 +55,11 @@ struct BookshelfView: View {
             .navigationTitle("文言阅 · 书架")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { showAdd = true } label: { Image(systemName: "plus") }
+                    HStack(spacing: 14) {
+                        Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
+                        Button { showMarks = true } label: { Image(systemName: "bookmark") }
+                        Button { showAdd = true } label: { Image(systemName: "plus") }
+                    }
                 }
                 ToolbarItem(placement: .navigationBarLeading) {
                     Text("\(store.books.count) 本 · \(store.sources.filter { $0.enabled }.count) 源")
@@ -54,7 +67,18 @@ struct BookshelfView: View {
                 }
             }
             .sheet(isPresented: $showAdd) { AddBookView() }
+            .sheet(isPresented: $showMarks) { AllMarksView { jump($0, $1) } }
+            .sheet(isPresented: $showSearch) { GlobalSearchView { jump($0, $1) } }
         }
+    }
+
+    private func jump(_ bookId: String, _ chapter: Int) {
+        guard let b = store.books.first(where: { $0.id == bookId }) else { return }
+        showMarks = false
+        showSearch = false
+        readerBook = b
+        readerChapter = chapter
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { navigateReader = true }
     }
 }
 
@@ -79,5 +103,82 @@ private struct BookCell: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - 全书架检索与书签总览（借鉴子衿古籍「天地全文检索 / 个人读书」）
+
+private struct GlobalSearchView: View {
+    let onJump: (String, Int) -> Void
+    @EnvironmentObject var store: LibraryStore
+    @EnvironmentObject var settings: AppSettings
+    @Environment(\.dismiss) var dismiss
+    @State private var keyword = ""
+    @State private var results: [SearchResult] = []
+
+    var body: some View {
+        NavigationView {
+            List {
+                Section {
+                    HStack {
+                        TextField("检索已缓存正文（如：天地、仁义）", text: $keyword)
+                        Button("检索") { search() }.buttonStyle(.borderedProminent)
+                    }
+                }
+                if !keyword.trimmed.isEmpty && results.isEmpty {
+                    Text("没有匹配。全文检索覆盖已缓存的章节正文，可先翻读章节再检索。")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                ForEach(results) { r in
+                    Button { onJump(r.bookId, r.chapterIdx) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(r.bookTitle) · 第\(r.chapterIdx + 1)章 \(r.chapterTitle)")
+                                .font(.caption).foregroundColor(.accentColor)
+                            Text(settings.display(r.text)).font(.callout).lineLimit(3)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("全文检索 · \(results.count) 处")
+            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() } } }
+        }
+    }
+
+    private func search() {
+        let k = keyword.trimmed
+        guard !k.isEmpty else { return }
+        results = store.searchParagraphs(k)
+    }
+}
+
+private struct AllMarksView: View {
+    let onJump: (String, Int) -> Void
+    @EnvironmentObject var store: LibraryStore
+    @Environment(\.dismiss) var dismiss
+
+    var body: some View {
+        NavigationView {
+            List {
+                if store.marks.isEmpty {
+                    Text("还没有书签或笔记。阅读时点段落下方的「书签/笔记」即可添加。")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                ForEach(store.marks) { m in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button { onJump(m.bookId, m.chapterIdx) } label: {
+                            Text("\(m.bookTitle) · 第\(m.chapterIdx + 1)章 第\(m.pIdx + 1)段")
+                                .font(.caption).foregroundColor(.accentColor)
+                        }.buttonStyle(.borderless)
+                        Text(m.excerpt).font(.callout).lineLimit(3)
+                        if !m.note.isEmpty { Text("笔记：\(m.note)").font(.caption).foregroundColor(.secondary) }
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) { store.deleteMark(m.id) } label: { Label("删除", systemImage: "trash") }
+                    }
+                }
+            }
+            .navigationTitle("书签与笔记 · \(store.marks.count)")
+            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() } } }
+        }
     }
 }

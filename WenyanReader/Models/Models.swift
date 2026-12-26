@@ -106,12 +106,35 @@ struct TranslationRecord: Codable, Hashable {
     var createdAt: Double = Date().timeIntervalSince1970
 }
 
+/// 书签 / 读书笔记（借鉴子衿古籍阅读器的「个人读书」）
+struct Mark: Codable, Identifiable, Hashable {
+    var id: String
+    var bookId: String
+    var bookTitle: String
+    var chapterIdx: Int
+    var pIdx: Int
+    var excerpt: String
+    var note: String
+    var createdAt: Double = Date().timeIntervalSince1970
+}
+
+/// 全文检索结果
+struct SearchResult: Identifiable, Hashable {
+    var id: String { "\(bookId)#\(chapterIdx)_\(pIdx)" }
+    var bookId: String
+    var bookTitle: String
+    var chapterIdx: Int
+    var chapterTitle: String
+    var pIdx: Int
+    var text: String
+}
+
 enum ReadingTheme: Int, Codable, CaseIterable {
-    case paper = 0, sepia = 1, ink = 2, night = 3
-    var name: String { ["素纸", "旧笺", "青墨", "夜读"][rawValue] }
-    var background: String { ["F7F3EA", "EDE0C8", "DCE6E3", "1C1C1E"][rawValue] }
-    var foreground: String { ["2B2B2B", "4A3B2A", "22332F", "E6E2D8"][rawValue] }
-    var secondary: String { ["7A7367", "8A7458", "5B706B", "9A968C"][rawValue] }
+    case paper = 0, sepia = 1, ink = 2, night = 3, vermilion = 4
+    var name: String { ["素纸", "旧笺", "青墨", "夜读", "宣白朱栏"][rawValue] }
+    var background: String { ["F7F3EA", "EDE0C8", "DCE6E3", "1C1C1E", "FBF5E9"][rawValue] }
+    var foreground: String { ["2B2B2B", "4A3B2A", "22332F", "E6E2D8", "2A2320"][rawValue] }
+    var secondary: String { ["7A7367", "8A7458", "5B706B", "9A968C", "9B6A55"][rawValue] }
     var dark: Bool { self == .night }
 }
 

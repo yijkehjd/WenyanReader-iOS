@@ -8,12 +8,14 @@ final class LibraryStore: ObservableObject {
     @Published var sources: [BookSource] = []
     @Published var status: String = ""
     @Published var bootstrapping: Bool = false
+    @Published var marks: [Mark] = []
 
     private let db = Database.shared
 
     private init() {
         books = db.allBooks()
         sources = db.allSources()
+        marks = db.allMarks()
     }
 
     // MARK: 书架
@@ -21,6 +23,7 @@ final class LibraryStore: ObservableObject {
     func reload() {
         books = db.allBooks()
         sources = db.allSources()
+        marks = db.allMarks()
     }
 
     @discardableResult
@@ -68,6 +71,14 @@ final class LibraryStore: ObservableObject {
 
     func clearTranslation(_ pid: String) { db.clearTranslation(pid) }
 
+    // MARK: 书签、笔记与全文检索
+
+    func addMark(_ mark: Mark) { db.saveMark(mark); reload() }
+    func deleteMark(_ id: String) { db.deleteMark(id); reload() }
+    func searchParagraphs(_ keyword: String, bookId: String? = nil) -> [SearchResult] {
+        db.searchParagraphs(keyword, bookId: bookId)
+    }
+
     // MARK: 书源
 
     func replaceSources(_ list: [BookSource]) {
@@ -84,15 +95,17 @@ final class LibraryStore: ObservableObject {
         replaceSources(sources.filter { $0.id != id })
     }
 
-    /// 首启 / 无书源时自动联网获取书源（含镜像、去重、失效检测）
+    /// 首启 / 无书源 / 缺少新增内置公版馆藏时自动联网获取书源（含镜像、去重、失效检测）
     func bootstrapSourcesIfNeeded() {
-        guard sources.isEmpty else { return }
+        let missing = !sources.contains(where: { $0.id == ZijinGujiService.sourceId })
+        guard sources.isEmpty || missing else { return }
         bootstrapping = true
-        status = "正在自动获取公开书源…"
+        status = sources.isEmpty ? "正在自动获取公开书源…" : "正在补充内置公版馆藏并刷新订阅…"
+        let existing = sources
         BookSourceManager.shared.autoFetch { [weak self] list, message in
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.replaceSources(list)
+                self.replaceSources(self.merge(list, with: existing))
                 self.status = message
                 self.bootstrapping = false
             }
@@ -101,12 +114,25 @@ final class LibraryStore: ObservableObject {
 
     func refreshSources(completion: @escaping (String) -> Void) {
         status = "正在刷新订阅…"
+        let existing = sources
         BookSourceManager.shared.autoFetch(force: true) { [weak self] list, message in
             DispatchQueue.main.async {
-                self?.replaceSources(list)
+                self?.replaceSources(self?.merge(list, with: existing) ?? list)
                 self?.status = message
                 completion(message)
             }
         }
+    }
+
+    /// 合并新拉取的源与本地已有源，保留用户的启用/禁用状态与自定义导入源
+    private func merge(_ fresh: [BookSource], with existing: [BookSource]) -> [BookSource] {
+        let map = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        var merged = fresh.map { s -> BookSource in
+            var x = s
+            if let old = map[s.id] { x.enabled = old.enabled }
+            return x
+        }
+        for old in existing where !merged.contains(where: { $0.id == old.id }) { merged.append(old) }
+        return merged.unique { $0.id }
     }
 }

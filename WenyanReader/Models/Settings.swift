@@ -27,6 +27,10 @@ final class AppSettings: ObservableObject {
     @Published var speechMode: Int
     @Published var speechRate: Double
     @Published var edgeVoice: String
+    // 借鉴子衿古籍阅读器：竖排、简繁、版框界栏
+    @Published var verticalReading: Bool
+    @Published var scriptMode: Int       // 0 原貌 / 1 简体 / 2 繁体
+    @Published var showFrame: Bool
 
     private init() {
         translationMode = d.string(forKey: "tr_mode") ?? "free"
@@ -44,6 +48,9 @@ final class AppSettings: ObservableObject {
         speechMode = d.object(forKey: "speech_mode") as? Int ?? 0
         speechRate = d.object(forKey: "speech_rate") as? Double ?? 1.0
         edgeVoice = d.string(forKey: "edge_voice") ?? "zh-CN-XiaoxiaoNeural"
+        verticalReading = d.object(forKey: "vertical_reading") as? Bool ?? false
+        scriptMode = d.object(forKey: "script_mode") as? Int ?? 0
+        showFrame = d.object(forKey: "show_frame") as? Bool ?? false
     }
 
     func save() {
@@ -62,10 +69,22 @@ final class AppSettings: ObservableObject {
         d.set(speechMode, forKey: "speech_mode")
         d.set(speechRate, forKey: "speech_rate")
         d.set(edgeVoice, forKey: "edge_voice")
+        d.set(verticalReading, forKey: "vertical_reading")
+        d.set(scriptMode, forKey: "script_mode")
+        d.set(showFrame, forKey: "show_frame")
     }
 
     var readingTheme: ReadingTheme { ReadingTheme(rawValue: theme) ?? .paper }
     var mode: SpeechMode { SpeechMode(rawValue: speechMode) ?? .original }
     var customTranslationReady: Bool { !translationKey.trimmed.isEmpty }
     var customTTSReady: Bool { !ttsKey.trimmed.isEmpty }
+
+    /// 仅影响显示与朗读文本，不改动原文/译文缓存
+    func display(_ text: String) -> String {
+        switch scriptMode {
+        case 1: return ChineseConverter.toSimplified(text)
+        case 2: return ChineseConverter.toTraditional(text)
+        default: return text
+        }
+    }
 }

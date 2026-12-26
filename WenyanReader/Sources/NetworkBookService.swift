@@ -81,7 +81,10 @@ final class NetworkBookService {
         guard key.nonEmpty else { completion([], "请输入书名"); return }
         // 探活结果不参与搜索过滤，避免国内站点 4 秒超时被误判为失效
         let enabled = sources.filter { $0.enabled }
-        let legado = Array(enabled.filter { !$0.id.hasPrefix("builtin-") }.prefix(8))
+        // 健康源优先，多通道聚合（订阅内置后可用源大幅增加）
+        let legado = Array(enabled.filter { !$0.id.hasPrefix("builtin-") }
+            .sorted { ($0.healthy ? 1 : 0) > ($1.healthy ? 1 : 0) }
+            .prefix(14))
         let group = DispatchGroup()
         let lock = NSLock()
         var hits: [SearchHit] = []
@@ -95,7 +98,8 @@ final class NetworkBookService {
 
         let hasWiki = enabled.contains(where: { $0.id == BuiltinSources.wikisourceId })
         let hasOffline = enabled.contains(where: { $0.id == BuiltinSources.offlineId })
-        let attempted = legado.count + (hasWiki ? 1 : 0) + (hasOffline ? 1 : 0)
+        let hasZijin = enabled.contains(where: { $0.id == ZijinGujiService.sourceId })
+        let attempted = legado.count + (hasWiki ? 1 : 0) + (hasOffline ? 1 : 0) + (hasZijin ? 1 : 0)
 
         for s in legado {
             group.enter()
@@ -112,6 +116,14 @@ final class NetworkBookService {
         if hasOffline {
             group.enter()
             collect(searchOffline(key), true); markResponded(); group.leave()
+        }
+        if hasZijin {
+            group.enter()
+            ZijinGujiService.shared.search(key) { items in
+                collect(items, !items.isEmpty)
+                if !items.isEmpty { markResponded() }
+                group.leave()
+            }
         }
 
         group.notify(queue: .global()) {
@@ -134,13 +146,27 @@ final class NetworkBookService {
             let cfgText = "{" + String(raw[comma.upperBound...])
             if let d = cfgText.data(using: .utf8),
                let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { cfg = o }
+        } else if let at = raw.range(of: "@") {
+            // 老式书源 "相对路径@searchkey=searchKey|char=gbk"：@ 之后是表单体与编码声明
+            let tail = String(raw[at.upperBound...])
+            if tail.contains("=") && !tail.contains("://") {
+                template = String(raw[..<at.lowerBound])
+                let pieces = tail.components(separatedBy: "|")
+                cfg = ["method": "POST", "body": pieces.first ?? ""]
+            }
         }
         let values: [String: String] = ["key": encoded, "keyword": encoded, "searchKey": encoded, "k": encoded,
                                         "page": "1", "pageIndex": "1", "searchPage": "1", "pn": "1"]
+        // 老式书源用字面占位符 searchKey / searchPage，而不是 {{key}}
+        let fill: (String) -> String = { t in
+            RuleEngine.fillTemplate(t, values: values)
+                .replacingOccurrences(of: "searchKey", with: encoded)
+                .replacingOccurrences(of: "searchPage", with: "1")
+        }
         // searchUrl 常为相对路径，必须与书源域名拼接
-        let url = RuleEngine.absoluteURL(RuleEngine.fillTemplate(template, values: values), base: source.url)
+        let url = RuleEngine.absoluteURL(fill(template), base: source.url)
         let method = (cfg["method"] as? String ?? "GET").uppercased()
-        let formBody = RuleEngine.fillTemplate(cfg["body"] as? String ?? "", values: values)
+        let formBody = fill(cfg["body"] as? String ?? "")
         let fetch: (@escaping (String?) -> Void) -> Void = { done in
             if method == "POST" && !formBody.isEmpty {
                 HTTPClient.postForm(url, body: formBody, headers: source.headers, timeout: 10, completion: done)
@@ -228,6 +254,10 @@ final class NetworkBookService {
             catalogWikisource(hit: hit, bookId: bookId, completion: completion)
             return
         }
+        if hit.sourceId == ZijinGujiService.sourceId {
+            ZijinGujiService.shared.catalog(hit: hit, bookId: bookId, completion: completion)
+            return
+        }
         guard let source = sources.first(where: { $0.id == hit.sourceId }) else {
             completion([Chapter(id: Chapter.pid(bookId, 0), bookId: bookId, index: 0, title: "正文", url: hit.bookUrl)])
             return
@@ -301,6 +331,12 @@ final class NetworkBookService {
                     completion(make(["本章正文暂不可用，请稍后重试或切换书源。"])); return
                 }
                 completion(make(self.rule.extractParagraphs(html)))
+            }
+            return
+        }
+        if chapter.url.hasPrefix("zijin-content://") {
+            ZijinGujiService.shared.content(chapter: chapter) { texts in
+                completion(make(texts.isEmpty ? ["本章正文暂不可用，请稍后重试。"] : texts))
             }
             return
         }

@@ -37,6 +37,10 @@ final class Database {
           id TEXT PRIMARY KEY, json TEXT);
         CREATE TABLE IF NOT EXISTS progress(
           bookId TEXT PRIMARY KEY, chapterIdx INTEGER, pIdx INTEGER);
+        CREATE TABLE IF NOT EXISTS marks(
+          id TEXT PRIMARY KEY, bookId TEXT, bookTitle TEXT, chapterIdx INTEGER,
+          pIdx INTEGER, excerpt TEXT, note TEXT, createdAt REAL);
+        CREATE INDEX IF NOT EXISTS idx_marks ON marks(bookId, chapterIdx, pIdx);
         """
         sqlite3_exec(db, sql, nil, nil, nil)
     }
@@ -109,6 +113,7 @@ extension Database {
         exec("DELETE FROM paragraphs WHERE bookId=?", [id])
         exec("DELETE FROM translations WHERE bookId=?", [id])
         exec("DELETE FROM progress WHERE bookId=?", [id])
+        exec("DELETE FROM marks WHERE bookId=?", [id])
     }
 
     func chapters(_ bookId: String) -> [Chapter] {
@@ -186,6 +191,44 @@ extension Database {
         for s in sources {
             guard let data = try? JSONEncoder().encode(s), let json = String(data: data, encoding: .utf8) else { continue }
             exec("INSERT OR REPLACE INTO sources VALUES(?,?)", [s.id, json])
+        }
+    }
+
+    // MARK: 书签 / 笔记 / 全文检索
+
+    func allMarks() -> [Mark] {
+        rows("SELECT * FROM marks ORDER BY createdAt DESC").map { r in
+            Mark(id: r["id"] ?? "", bookId: r["bookId"] ?? "", bookTitle: r["bookTitle"] ?? "",
+                 chapterIdx: Int(r["chapterIdx"] ?? "") ?? 0, pIdx: Int(r["pIdx"] ?? "") ?? 0,
+                 excerpt: r["excerpt"] ?? "", note: r["note"] ?? "",
+                 createdAt: Double(r["createdAt"] ?? "") ?? 0)
+        }
+    }
+
+    func saveMark(_ m: Mark) {
+        exec("INSERT OR REPLACE INTO marks VALUES(?,?,?,?,?,?,?,?)",
+             [m.id, m.bookId, m.bookTitle, String(m.chapterIdx), String(m.pIdx),
+              m.excerpt, m.note, String(m.createdAt)])
+    }
+
+    func deleteMark(_ id: String) { exec("DELETE FROM marks WHERE id=?", [id]) }
+
+    func searchParagraphs(_ keyword: String, bookId: String? = nil) -> [SearchResult] {
+        var sql = """
+        SELECT p.bookId, p.chapterIdx, p.idx, p.text, b.title AS bookTitle, c.title AS chapterTitle
+        FROM paragraphs p
+        LEFT JOIN books b ON b.id = p.bookId
+        LEFT JOIN chapters c ON c.bookId = p.bookId AND c.idx = p.chapterIdx
+        WHERE p.text LIKE ?
+        """
+        var params: [String?] = ["%\(keyword)%"]
+        if let bid = bookId { sql += " AND p.bookId = ?"; params.append(bid) }
+        sql += " ORDER BY p.bookId, p.chapterIdx, p.idx LIMIT 120"
+        return rows(sql, params).map { r in
+            SearchResult(bookId: r["bookId"] ?? "", bookTitle: r["bookTitle"] ?? "",
+                         chapterIdx: Int(r["chapterIdx"] ?? "") ?? 0,
+                         chapterTitle: r["chapterTitle"] ?? "",
+                         pIdx: Int(r["idx"] ?? "") ?? 0, text: r["text"] ?? "")
         }
     }
 }

@@ -31,7 +31,8 @@ final class BookSourceManager {
 
         for u in subs {
             group.enter()
-            HTTPClient.get(u, timeout: 9) { data, resp in
+            // 大订阅（yck-novel 约 3MB）需要更长超时
+            HTTPClient.get(u, timeout: 25) { data, resp in
                 defer { group.leave() }
                 guard let data = data, let r = resp, (200...299).contains(r.statusCode) else { return }
                 let parsed = BuiltinSources.parseSources(data)
@@ -43,7 +44,8 @@ final class BookSourceManager {
 
         group.notify(queue: .global(qos: .userInitiated)) {
             var list = collected.unique { $0.url }
-            list = Array(list.prefix(60))
+            // 四条订阅合计数百个合规声明式源，保留更多可用源供聚合搜索
+            list = Array(list.prefix(360))
             let builtin = BuiltinSources.fallbackSources()
             list = (list + builtin).unique { $0.id }
             self.probe(list) { checked in
